@@ -1,5 +1,8 @@
 {% extends "dashboard/base.html" %}{% block title %}FINORA | الشركات{% endblock %}{% block content %}
-<div class="actions"><a class="button" href="{% url 'dashboard:company_create' %}">+ إنشاء شركة</a></div>
-<h1>الشركات</h1><p class="muted">لكل شركة بيانات ومستخدمون وإعدادات مالية مستقلة.</p>
-<div class="grid">{% for company in companies %}<a class="card" href="{% url 'dashboard:company_overview' company.id %}"><span class="pill">{{ company.code }}</span><h2>{{ company.name }}</h2><p class="muted">{{ company.country }} · {{ company.base_currency }}</p><strong>فتح مساحة الشركة ←</strong></a>{% empty %}<article class="card"><h2>لا توجد شركات مرتبطة بحسابك</h2><p class="muted">أنشئ شركتك الأولى لبدء استخدام FINORA.</p><a class="button" href="{% url 'dashboard:company_create' %}">إنشاء شركة</a></article>{% endfor %}</div>
+<div class="page-head"><div><span class="pill">مساحات عمل مستقلة</span><h1 style="margin-top:12px">الشركات</h1><p class="muted">اختر شركة لفتح مساحة العمل الخاصة بها. بيانات كل شركة وحساباتها وصلاحياتها مستقلة.</p></div><a class="btn" href="{% url 'dashboard:company_create' %}">＋ إنشاء شركة جديدة</a></div>
+{% if companies %}
+<div class="grid">{% for company in companies %}<a class="card" href="{% url 'dashboard:company_overview' company.id %}" style="color:inherit;transition:transform .15s"><div style="display:flex;justify-content:space-between;align-items:center"><span class="pill">{{ company.code }}</span><span style="color:#0a8c63;font-size:20px">↙</span></div><h2 style="margin-top:18px">{{ company.name }}</h2><p class="muted">{{ company.country }} · العملة الأساسية {{ company.base_currency }}</p><div style="border-top:1px solid #edf2ef;margin-top:18px;padding-top:14px;color:#087f5b;font-weight:700;font-size:13px">فتح مساحة الشركة ←</div></a>{% endfor %}</div>
+{% else %}
+<div class="empty"><div style="font-size:38px;color:#087f5b;margin-bottom:12px">▦</div><h2>مرحباً بك في مساحة عمل FINORA</h2><p class="muted" style="max-width:520px;margin:0 auto 20px">لم تُضف شركة إلى حسابك بعد. أنشئ شركتك الأولى لتجهيز العملة الأساسية والسنة المالية وبدء استخدام الوحدات المحاسبية.</p><a class="btn" href="{% url 'dashboard:company_create' %}">إنشاء شركتك الأولى</a></div>
+{% endif %}
 {% endblock %}
