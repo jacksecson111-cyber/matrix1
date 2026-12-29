@@ -5,6 +5,12 @@ from django.db.models import Q
 class Company(models.Model):
     code = models.CharField(max_length=30, unique=True)
     name = models.CharField(max_length=200)
+    legal_name = models.CharField(max_length=250, blank=True)
+    registration_number = models.CharField(max_length=100, blank=True)
+    tax_number = models.CharField(max_length=100, blank=True)
+    phone = models.CharField(max_length=30, blank=True)
+    email = models.EmailField(blank=True)
+    address = models.TextField(blank=True)
     country = models.CharField(max_length=2)
     base_currency = models.CharField(max_length=3)
     timezone = models.CharField(max_length=64)
