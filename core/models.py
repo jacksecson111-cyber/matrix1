@@ -5,9 +5,9 @@ from django.db.models import Q
 class Company(models.Model):
     code = models.CharField(max_length=30, unique=True)
     name = models.CharField(max_length=200)
-    country = models.CharField(max_length=2, default="BE")
-    base_currency = models.CharField(max_length=3, default="EUR")
-    timezone = models.CharField(max_length=64, default="Europe/Brussels")
+    country = models.CharField(max_length=2)
+    base_currency = models.CharField(max_length=3)
+    timezone = models.CharField(max_length=64)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
