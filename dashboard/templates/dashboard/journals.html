@@ -1,0 +1,8 @@
+{% extends "dashboard/base.html" %}{% block title %}FINORA | القيود اليومية{% endblock %}{% block content %}
+<p><a href="{% url 'dashboard:company_overview' company.id %}">← العودة إلى الشركة</a></p><h1>القيود اليومية — {{ company.name }}</h1><p class="muted">يُرحّل القيد بعد توازنه بالعملة الأساسية، ولا يمكن تعديل القيد المرحّل.</p>
+{% if can_edit %}<section class="card"><h2>إنشاء قيد مسودة</h2><form method="post">{% csrf_token %}<div class="form-grid">
+<div><label>السنة المالية</label><select name="fiscal_year" required>{% for y in years %}<option value="{{ y.id }}">{{ y.name }}</option>{% endfor %}</select></div>
+<div><label>الفترة</label><select name="period" required>{% for p in periods %}<option value="{{ p.id }}">{{ p.fiscal_year.name }} — {{ p.name }}</option>{% endfor %}</select></div>
+<div><label>التاريخ</label><input type="date" name="entry_date" required></div><div><label>المرجع</label><input name="reference"></div></div>
+<label>البيان</label><textarea name="description" rows="2" required></textarea><button type="submit">إنشاء المسودة</button></form></section>{% endif %}
+<section class="card"><h2>القيود</h2>{% if entries %}<table><tr><th>الرقم</th><th>التاريخ</th><th>البيان</th><th>المرجع</th><th>السنة</th><th>الحالة</th><th></th></tr>{% for e in entries %}<tr><td>{{ e.entry_number|default:"مسودة" }}</td><td>{{ e.entry_date }}</td><td>{{ e.description }}</td><td>{{ e.reference|default:"—" }}</td><td>{{ e.fiscal_year.name }}</td><td>{{ e.get_status_display }}</td><td><a href="{% url 'dashboard:journal_detail' company.id e.id %}">التفاصيل</a></td></tr>{% endfor %}</table>{% else %}<p class="empty">لا توجد قيود بعد.</p>{% endif %}</section>{% endblock %}
