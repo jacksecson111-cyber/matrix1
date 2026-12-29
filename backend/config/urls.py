@@ -9,7 +9,6 @@ from django.http import JsonResponse, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import include, path
 import hmac
-import logging
 import os
 
 
@@ -23,17 +22,18 @@ def _secure_setup_response(response):
 
 
 def csrf_failure(request, reason=""):
-    logger = logging.getLogger("django.security.csrf")
-    logger.warning(
-        "FINORA_CSRF_REJECTED reason=%s method=%s path=%s host=%s origin_present=%s referer_present=%s csrf_cookie_present=%s csrf_form_present=%s",
-        reason,
-        request.method,
-        request.path,
-        request.get_host(),
-        bool(request.META.get("HTTP_ORIGIN")),
-        bool(request.META.get("HTTP_REFERER")),
-        bool(request.COOKIES.get("csrftoken")),
-        bool(request.POST.get("csrfmiddlewaretoken")),
+    # Print only non-secret CSRF diagnostics; never log tokens or submitted values.
+    origin = request.META.get("HTTP_ORIGIN", "")
+    referer = request.META.get("HTTP_REFERER", "")
+    origin_host = origin.split("://", 1)[-1].split("/", 1)[0] if origin else ""
+    referer_origin = referer.split("://", 1)[0] + "://" + referer.split("://", 1)[-1].split("/", 1)[0] if referer else ""
+    print(
+        "FINORA_CSRF_REJECTED "
+        f"reason={reason!r} method={request.method} host={request.get_host()} "
+        f"origin_host={origin_host!r} referer_origin={referer_origin!r} "
+        f"csrf_cookie_present={bool(request.COOKIES.get('csrftoken'))} "
+        f"csrf_form_present={bool(request.POST.get('csrfmiddlewaretoken'))}",
+        flush=True,
     )
     response = HttpResponse("تم رفض الطلب لأسباب تتعلق بحماية CSRF. أعد تحميل الصفحة وحاول مجدداً.")
     response.status_code = 403
