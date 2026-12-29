@@ -91,3 +91,6 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = False
 SECURE_HSTS_PRELOAD = False
 X_FRAME_OPTIONS = "DENY"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Record safe CSRF rejection diagnostics without exposing tokens or submitted values.
+CSRF_FAILURE_VIEW = "config.urls.csrf_failure"
