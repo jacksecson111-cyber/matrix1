@@ -1,29 +1,41 @@
-# FINORA — تأسيس Django على Vercel
+# FINORA — منصة محاسبية متعددة الشركات
 
-هذا الفرع يضيف نقطة تشغيل Django إلى مشروع FINORA، مع إعدادات قاعدة بيانات عبر DATABASE_URL وطبقة أولية للشركات والعضويات مع تصفية الشركات حسب عضوية المستخدم.
+## البنية الحالية
+- Django 5.2 على Vercel عبر نقطة تشغيل WSGI.
+- PostgreSQL مُدار على Supabase، والاتصال عبر `DATABASE_URL`.
+- العربية هي الواجهة الأساسية، مع قابلية إضافة الإنجليزية.
+- الشركات مستقلة، ولكل شركة بلد وعملة أساسية ومنطقة زمنية وعضويات.
+- كتالوج العملات عالمي، بينما تفعيل العملات وسعر الصرف الافتراضي لكل شركة مستقل.
+- الوحدات الموجودة حالياً: الشركات والعضويات، العملات، دليل الحسابات، السنوات والفترات المالية، القيود اليومية، الأطراف التجارية، وسجل التدقيق.
+- القيود تُرحّل فقط بعد توازن المدين والدائن بالعملة الأساسية، والقيود المرحلة وتفاصيلها محمية من التعديل عبر طبقة النماذج والخدمات.
+- إنشاء شركة ينشئ مالكاً، عملتها الأساسية، سنة مالية أولى و12 فترة شهرية.
 
 ## التشغيل المحلي
-```bash
+```powershell
 python -m venv .venv
-# Windows: .venv\\Scripts\\activate
-# macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate
 pip install -r requirements.txt
-cd backend
-python manage.py check
-python manage.py makemigrations core
-python manage.py migrate
-python manage.py createsuperuser
-python manage.py runserver
+$env:DJANGO_DEBUG="1"
+python backend/manage.py check
+python backend/manage.py makemigrations --check --dry-run
+python backend/manage.py migrate
+python backend/manage.py createsuperuser
+python backend/manage.py runserver
 ```
 
-## متغيرات Vercel المطلوبة قبل استخدام الإنتاج
-- DJANGO_SECRET_KEY: مفتاح عشوائي قوي.
-- DJANGO_DEBUG=0
-- DJANGO_ALLOWED_HOSTS: نطاق Vercel الفعلي والنطاق المخصص.
-- DJANGO_CSRF_TRUSTED_ORIGINS: أصول HTTPS المسموح بها.
-- DATABASE_URL: اتصال PostgreSQL مُدار ودائم.
+## متغيرات النشر
+- `DJANGO_SECRET_KEY`: مفتاح عشوائي قوي.
+- `DJANGO_DEBUG=0`.
+- `DJANGO_ALLOWED_HOSTS`: نطاقات التطبيق.
+- `DJANGO_CSRF_TRUSTED_ORIGINS`: أصول HTTPS المسموح بها.
+- `DATABASE_URL`: اتصال PostgreSQL دائم.
+- لا تستخدم SQLite على Vercel للإنتاج.
 
-لا تستخدم SQLite في Vercel للإنتاج؛ نظام الملفات هناك غير دائم. لا توجد بيانات أو أسرار مرفقة بهذا المستودع.
+## الحالة والحدود الحالية
+هذا إصدار تأسيسي قابل للتشغيل، وليس الإصدار النهائي الشامل. لا تزال وحدات الفواتير والمبيعات والمشتريات والصناديق والبنوك والمخزون والموظفين والرواتب والحضور والتقارير المتقدمة وواجهة أسعار الصرف وإدارة الأعضاء التفصيلية قيد التطوير. يجب عدم اعتبارها متاحة حتى تُضاف وتُختبر وتُنشر.
 
-## الحالة
-هذا هو أساس تشغيل Django وواجهة دخول/عرض الشركات. لم تُنقل بعد بقية تطبيقات SYR ولا تعتبر المحاسبة أو العملات أو الفواتير أو المخزون أو الرواتب مكتملة. يجب استيرادها ومراجعتها وإضافة migrations واختبارات العزل قبل اعتماد النظام.
+## الأمان
+- لا تُضمّن أسراراً في المستودع.
+- نقطة التهيئة المؤقتة لقاعدة البيانات أزيلت بعد نجاح الترحيلات.
+- يجب إعداد سياسات Row Level Security في Supabase قبل استخدام واجهات Supabase العامة أو إتاحة المشروع للمستخدمين.
+- صلاحيات Django يجب أن تظل هي بوابة الوصول إلى بيانات الشركات، وكل استعلام أعمال يجب أن يقيّد بالشركة المصرح بها.
