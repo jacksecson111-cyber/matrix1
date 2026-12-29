@@ -28,6 +28,7 @@ from datetime import date
 
 from accounting.models import Account, AccountingPeriod, FiscalYear, JournalEntry
 from parties.models import Party
+from audit.models import AuditLog
 
 
 class CompanyViewIsolationTests(TestCase):
@@ -60,6 +61,22 @@ class CompanyViewIsolationTests(TestCase):
             company=self.company_b, fiscal_year=year, period=period,
             entry_date=date(2026, 1, 10), description="Private journal",
         )
+        AuditLog.objects.create(
+            company=self.company_a, user=self.member, action=AuditLog.Action.UPDATE,
+            entity_type="Account", object_id="7", object_label="Sensitive audit entry",
+            changes={"field": {"old": "A", "new": "B"}}, reason="test",
+        )
+
+    def test_viewer_cannot_read_company_audit_log(self):
+        self.client.force_login(self.viewer)
+        response = self.client.get(reverse("dashboard:company_overview", args=[self.company_a.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Sensitive audit entry")
+
+    def test_owner_can_read_company_audit_log(self):
+        self.client.force_login(self.member)
+        response = self.client.get(reverse("dashboard:company_overview", args=[self.company_a.pk]))
+        self.assertContains(response, "Sensitive audit entry")
 
     def test_non_member_cannot_open_another_company_pages(self):
         self.client.force_login(self.outsider)
