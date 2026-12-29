@@ -18,8 +18,14 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Django system check
+        env:
+          DJANGO_DEBUG: "1"
         run: python backend/manage.py check
       - name: Check migrations
+        env:
+          DJANGO_DEBUG: "1"
         run: python backend/manage.py makemigrations --check --dry-run
       - name: Run tests
+        env:
+          DJANGO_DEBUG: "1"
         run: python backend/manage.py test
