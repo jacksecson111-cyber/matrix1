@@ -44,3 +44,49 @@ class BranchIsolationTests(TestCase):
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
                 Branch.objects.create(company=self.one, code="HQ2", name="HQ 2", is_head_office=True)
+
+
+class FirstOwnerBootstrapTests(TestCase):
+    def setUp(self):
+        import os
+        self.env = os.environ.get("FINORA_BOOTSTRAP_TOKEN")
+        os.environ["FINORA_BOOTSTRAP_TOKEN"] = "test-bootstrap-token"
+        self.addCleanup(self._restore_token)
+
+    def _restore_token(self):
+        import os
+        if self.env is None:
+            os.environ.pop("FINORA_BOOTSTRAP_TOKEN", None)
+        else:
+            os.environ["FINORA_BOOTSTRAP_TOKEN"] = self.env
+
+    def test_setup_page_requires_configured_token(self):
+        response = self.client.get("/_setup/first-owner/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "MidoA25")
+
+    def test_invalid_token_does_not_create_user(self):
+        response = self.client.post("/_setup/first-owner/", {
+            "username": "MidoA25",
+            "setup_token": "wrong-token",
+            "password": "A-very-Strong-Password-928!",
+            "password_confirm": "A-very-Strong-Password-928!",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(get_user_model().objects.filter(username="MidoA25").exists())
+
+    def test_successful_setup_creates_one_superuser_and_closes_route(self):
+        password = "Violet!River!Secure!9284"
+        response = self.client.post("/_setup/first-owner/", {
+            "username": "MidoA25",
+            "email": "",
+            "setup_token": "test-bootstrap-token",
+            "password": password,
+            "password_confirm": password,
+        })
+        self.assertEqual(response.status_code, 302)
+        owner = get_user_model().objects.get(username="MidoA25")
+        self.assertTrue(owner.is_superuser)
+        self.assertTrue(owner.is_staff)
+        self.assertTrue(owner.check_password(password))
+        self.assertEqual(self.client.get("/_setup/first-owner/").status_code, 410)
