@@ -1,12 +1,12 @@
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
-from .models import Company, CompanyMembership
+from .models import Company, CompanyMembership, Branch
 
 class CompanyMembershipTests(TestCase):
     def test_company_membership_is_unique_per_user(self):
         user = get_user_model().objects.create_user(username="owner", password="safe-test-password")
-        company = Company.objects.create(code="ACME", name="Acme", country="BE", base_currency="EUR")
+        company = Company.objects.create(code="ACME", name="Acme", country="BE", base_currency="EUR", timezone="Europe/Brussels")
         CompanyMembership.objects.create(company=company, user=user, role=CompanyMembership.OWNER)
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
@@ -41,5 +41,6 @@ class BranchIsolationTests(TestCase):
 
     def test_company_cannot_have_two_head_offices(self):
         Branch.objects.create(company=self.one, code="HQ1", name="HQ 1", is_head_office=True)
-        with self.assertRaises(Exception):
-            Branch.objects.create(company=self.one, code="HQ2", name="HQ 2", is_head_office=True)
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Branch.objects.create(company=self.one, code="HQ2", name="HQ 2", is_head_office=True)
