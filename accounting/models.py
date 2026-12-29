@@ -190,12 +190,15 @@ class JournalLine(models.Model):
             previous = type(self).objects.filter(pk=self.pk).values_list("entry__status", flat=True).first()
             if previous == JournalEntry.Status.POSTED:
                 raise ValidationError("تفاصيل القيد المرحّل غير قابلة للتعديل.")
-        if self.entry_id and self.entry.status == JournalEntry.Status.POSTED:
-            raise ValidationError("لا يمكن إضافة تفاصيل إلى قيد مرحّل.")
+        if self.entry_id:
+            current_status = JournalEntry.objects.filter(pk=self.entry_id).values_list("status", flat=True).first()
+            if current_status == JournalEntry.Status.POSTED:
+                raise ValidationError("لا يمكن إضافة تفاصيل إلى قيد مرحّل.")
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        if self.entry.status == JournalEntry.Status.POSTED:
+        current_status = JournalEntry.objects.filter(pk=self.entry_id).values_list("status", flat=True).first()
+        if current_status == JournalEntry.Status.POSTED:
             raise ValidationError("لا يمكن حذف تفاصيل قيد مرحّل.")
         return super().delete(*args, **kwargs)
 
@@ -213,7 +216,9 @@ class JournalLine(models.Model):
             from currencies.models import CompanyCurrency
             if not CompanyCurrency.objects.filter(company_id=self.entry.company_id, currency_id=self.currency_id, is_enabled=True).exists():
                 errors["currency"] = "العملة غير مفعلة لهذه الشركة."
-        if self.entry_id and self.entry.status == JournalEntry.Status.POSTED:
+        if self.entry_id and JournalEntry.objects.filter(
+            pk=self.entry_id, status=JournalEntry.Status.POSTED
+        ).exists():
             errors["entry"] = "لا يمكن تعديل تفاصيل قيد مرحّل."
         if errors:
             raise ValidationError(errors)
