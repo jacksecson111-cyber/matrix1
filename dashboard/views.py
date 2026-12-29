@@ -1,6 +1,35 @@
+from decimal import Decimal
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.shortcuts import render
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.http import Http404, HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.dateparse import parse_date
 from core.models import Company, CompanyMembership
+from currencies.models import Currency, CompanyCurrency
+from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry
+from accounting.services import add_journal_line, post_journal_entry
+from parties.models import Party
+from audit.models import AuditLog
+
+
+EDITOR_ROLES = {CompanyMembership.OWNER, CompanyMembership.ADMIN, CompanyMembership.ACCOUNTANT}
+
+
+def _company_access(request, company_id):
+    company = get_object_or_404(Company, pk=company_id, is_active=True)
+    if request.user.is_superuser:
+        return company, None
+    membership = CompanyMembership.objects.filter(company=company, user=request.user, is_active=True).first()
+    if membership is None:
+        raise Http404
+    return company, membership
+
+
+def _can_edit(request, membership):
+    return request.user.is_superuser or (membership is not None and membership.role in EDITOR_ROLES)
+
 
 @login_required
 def home(request):
@@ -8,10 +37,8 @@ def home(request):
     companies = Company.objects.filter(is_active=True) if request.user.is_superuser else Company.objects.filter(
         memberships__user=request.user, memberships__is_active=True, is_active=True
     ).distinct()
-    return render(request, "dashboard/home.html", {
-        "companies": companies,
-        "membership_count": memberships.count(),
-    })
+    return render(request, "dashboard/home.html", {"companies": companies, "membership_count": memberships.count()})
+
 
 @login_required
 def companies(request):
@@ -19,3 +46,180 @@ def companies(request):
     if not request.user.is_superuser:
         queryset = queryset.filter(memberships__user=request.user, memberships__is_active=True)
     return render(request, "dashboard/companies.html", {"companies": queryset.distinct()})
+
+
+@login_required
+def company_create(request):
+    currencies = Currency.objects.filter(is_active=True).order_by("code")
+    if request.method == "POST":
+        code = request.POST.get("code", "").strip().upper()
+        name = request.POST.get("name", "").strip()
+        country = request.POST.get("country", "").strip().upper()
+        base_currency = currencies.filter(code=request.POST.get("base_currency", "").strip().upper()).first()
+        timezone_name = request.POST.get("timezone", "").strip()
+        if not code or not name or len(country) != 2 or not base_currency or not timezone_name:
+            messages.error(request, "أكمل جميع الحقول واختر عملة أساسية صحيحة.")
+        else:
+            try:
+                with transaction.atomic():
+                    company = Company.objects.create(
+                        code=code, name=name, country=country,
+                        base_currency=base_currency.code, timezone=timezone_name,
+                        legal_name=request.POST.get("legal_name", "").strip(),
+                        tax_number=request.POST.get("tax_number", "").strip(),
+                    )
+                    CompanyMembership.objects.create(company=company, user=request.user, role=CompanyMembership.OWNER)
+                    CompanyCurrency.objects.create(company=company, currency=base_currency, is_enabled=True, is_default=True)
+                messages.success(request, "تم إنشاء الشركة ومساحة بياناتها المستقلة.")
+                return redirect("dashboard:company_overview", company_id=company.pk)
+            except IntegrityError:
+                messages.error(request, "رمز الشركة مستخدم مسبقاً. اختر رمزاً آخر.")
+    return render(request, "dashboard/company_create.html", {"currencies": currencies})
+
+
+@login_required
+def company_overview(request, company_id):
+    company, membership = _company_access(request, company_id)
+    context = {
+        "company": company, "membership": membership, "can_edit": _can_edit(request, membership),
+        "account_count": Account.objects.filter(company=company).count(),
+        "party_count": Party.objects.filter(company=company).count(),
+        "journal_count": JournalEntry.objects.filter(company=company).count(),
+        "recent_audit": AuditLog.objects.filter(company=company).select_related("user")[:8],
+    }
+    return render(request, "dashboard/company.html", context)
+
+
+@login_required
+def accounts(request, company_id):
+    company, membership = _company_access(request, company_id)
+    can_edit = _can_edit(request, membership)
+    if request.method == "POST":
+        if not can_edit:
+            return HttpResponseForbidden("صلاحية العرض فقط.")
+        code = request.POST.get("code", "").strip()
+        name = request.POST.get("name", "").strip()
+        kind = request.POST.get("account_type", "")
+        is_group = request.POST.get("is_group") == "on"
+        if not code or not name or kind not in dict(Account.TYPES):
+            messages.error(request, "أدخل رمز الحساب واسمه ونوعه.")
+        else:
+            parent = None
+            parent_id = request.POST.get("parent")
+            if parent_id:
+                parent = Account.objects.filter(company=company, pk=parent_id, is_group=True).first()
+            account = Account(company=company, code=code, name=name, account_type=kind, parent=parent, is_group=is_group, allow_entries=not is_group)
+            try:
+                account.full_clean()
+                account.save()
+                messages.success(request, "تمت إضافة الحساب.")
+                return redirect("dashboard:accounts", company_id=company.pk)
+            except (ValidationError, IntegrityError) as exc:
+                messages.error(request, str(exc))
+    rows = Account.objects.filter(company=company).select_related("parent").order_by("code")
+    return render(request, "dashboard/accounts.html", {"company": company, "accounts": rows, "groups": rows.filter(is_group=True), "types": Account.TYPES, "can_edit": can_edit})
+
+
+@login_required
+def parties(request, company_id):
+    company, membership = _company_access(request, company_id)
+    can_edit = _can_edit(request, membership)
+    if request.method == "POST":
+        if not can_edit:
+            return HttpResponseForbidden("صلاحية العرض فقط.")
+        party = Party(
+            company=company,
+            code=request.POST.get("code", "").strip(),
+            name=request.POST.get("name", "").strip(),
+            kind=request.POST.get("kind", ""),
+            phone=request.POST.get("phone", "").strip(),
+            email=request.POST.get("email", "").strip(),
+            tax_number=request.POST.get("tax_number", "").strip(),
+        )
+        try:
+            party.full_clean()
+            party.save()
+            messages.success(request, "تمت إضافة العميل أو المورد.")
+            return redirect("dashboard:parties", company_id=company.pk)
+        except (ValidationError, IntegrityError) as exc:
+            messages.error(request, str(exc))
+    rows = Party.objects.filter(company=company).order_by("name")
+    return render(request, "dashboard/parties.html", {"company": company, "parties": rows, "kinds": Party.Kind.choices, "can_edit": can_edit})
+
+
+@login_required
+def journals(request, company_id):
+    company, membership = _company_access(request, company_id)
+    can_edit = _can_edit(request, membership)
+    if request.method == "POST":
+        if not can_edit:
+            return HttpResponseForbidden("صلاحية العرض فقط.")
+        year = FiscalYear.objects.filter(company=company, pk=request.POST.get("fiscal_year"), status=FiscalYear.Status.OPEN).first()
+        period = AccountingPeriod.objects.filter(fiscal_year=year, pk=request.POST.get("period"), status=AccountingPeriod.Status.OPEN).first() if year else None
+        entry_date = parse_date(request.POST.get("entry_date", ""))
+        if not year or not period or not entry_date:
+            messages.error(request, "اختر سنة وفترة مفتوحتين وأدخل تاريخاً صحيحاً.")
+        else:
+            entry = JournalEntry(company=company, fiscal_year=year, period=period, entry_date=entry_date, reference=request.POST.get("reference", "").strip(), description=request.POST.get("description", "").strip())
+            try:
+                entry.full_clean()
+                entry.save()
+                return redirect("dashboard:journal_detail", company_id=company.pk, entry_id=entry.pk)
+            except ValidationError as exc:
+                messages.error(request, str(exc))
+    entries = JournalEntry.objects.filter(company=company).select_related("fiscal_year", "period", "posted_by").order_by("-entry_date", "-id")
+    years = FiscalYear.objects.filter(company=company, status=FiscalYear.Status.OPEN).prefetch_related("periods")
+    return render(request, "dashboard/journals.html", {"company": company, "entries": entries, "years": years, "can_edit": can_edit})
+
+
+@login_required
+def journal_detail(request, company_id, entry_id):
+    company, membership = _company_access(request, company_id)
+    entry = get_object_or_404(JournalEntry.objects.select_related("fiscal_year", "period", "posted_by"), pk=entry_id, company=company)
+    can_edit = _can_edit(request, membership) and entry.status == JournalEntry.Status.DRAFT
+    lines = entry.lines.select_related("account", "currency").order_by("pk")
+    base_currency = Currency.objects.filter(code=company.base_currency).first()
+    if request.method == "POST":
+        if not can_edit:
+            return HttpResponseForbidden("القيد غير قابل للتعديل.")
+        try:
+            add_journal_line(
+                entry_id=entry.pk, account_id=request.POST.get("account"),
+                debit=request.POST.get("debit", "0"), credit=request.POST.get("credit", "0"),
+                currency_id=request.POST.get("currency") or None,
+                exchange_rate=request.POST.get("exchange_rate") or None,
+                description=request.POST.get("line_description", "").strip(),
+            )
+            messages.success(request, "تمت إضافة سطر القيد.")
+            return redirect("dashboard:journal_detail", company_id=company.pk, entry_id=entry.pk)
+        except (ValidationError, ValueError) as exc:
+            messages.error(request, str(exc))
+    if request.method == "POST" and request.POST.get("action") == "post":
+        try:
+            post_journal_entry(entry.pk, request.user)
+            messages.success(request, "تم ترحيل القيد وتسجيل العملية في سجل التدقيق.")
+            return redirect("dashboard:journal_detail", company_id=company.pk, entry_id=entry.pk)
+        except ValidationError as exc:
+            messages.error(request, str(exc))
+    return render(request, "dashboard/journal_detail.html", {
+        "company": company, "entry": entry, "lines": lines, "can_edit": can_edit,
+        "accounts": Account.objects.filter(company=company, is_active=True, is_group=False, allow_entries=True).order_by("code"),
+        "currencies": Currency.objects.filter(company_settings__company=company, company_settings__is_enabled=True, is_active=True).order_by("code"),
+        "base_currency": base_currency,
+    })
+
+
+@login_required
+def journal_post(request, company_id, entry_id):
+    if request.method != "POST":
+        raise Http404
+    company, membership = _company_access(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("لا تملك صلاحية ترحيل القيود.")
+    entry = get_object_or_404(JournalEntry, pk=entry_id, company=company)
+    try:
+        post_journal_entry(entry.pk, request.user)
+        messages.success(request, "تم ترحيل القيد.")
+    except ValidationError as exc:
+        messages.error(request, str(exc))
+    return redirect("dashboard:journal_detail", company_id=company.pk, entry_id=entry.pk)
