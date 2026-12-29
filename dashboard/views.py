@@ -169,7 +169,8 @@ def journals(request, company_id):
                 messages.error(request, str(exc))
     entries = JournalEntry.objects.filter(company=company).select_related("fiscal_year", "period", "posted_by").order_by("-entry_date", "-id")
     years = FiscalYear.objects.filter(company=company, status=FiscalYear.Status.OPEN).prefetch_related("periods")
-    return render(request, "dashboard/journals.html", {"company": company, "entries": entries, "years": years, "can_edit": can_edit})
+    periods = AccountingPeriod.objects.filter(fiscal_year__company=company, status=AccountingPeriod.Status.OPEN).select_related("fiscal_year").order_by("start_date")
+    return render(request, "dashboard/journals.html", {"company": company, "entries": entries, "years": years, "periods": periods, "can_edit": can_edit})
 
 
 @login_required
