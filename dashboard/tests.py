@@ -22,3 +22,82 @@ class CompanyIsolationViewTests(TestCase):
     def test_anonymous_user_is_redirected_to_login(self):
         response = self.client.get(reverse("dashboard:companies"))
         self.assertEqual(response.status_code, 302)
+
+
+from datetime import date
+
+from accounting.models import Account, AccountingPeriod, FiscalYear, JournalEntry
+from parties.models import Party
+
+
+class CompanyViewIsolationTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.member = User.objects.create_user(username="company_a_user", password="Strong-test-pass-928!")
+        self.outsider = User.objects.create_user(username="outsider", password="Strong-test-pass-928!")
+        self.viewer = User.objects.create_user(username="viewer", password="Strong-test-pass-928!")
+        self.company_a = Company.objects.create(
+            code="ISO-A", name="Company A", country="BE",
+            base_currency="EUR", timezone="Europe/Brussels",
+        )
+        self.company_b = Company.objects.create(
+            code="ISO-B", name="Company B", country="US",
+            base_currency="USD", timezone="America/New_York",
+        )
+        CompanyMembership.objects.create(company=self.company_a, user=self.member, role=CompanyMembership.OWNER)
+        CompanyMembership.objects.create(company=self.company_a, user=self.viewer, role=CompanyMembership.VIEWER)
+        Account.objects.create(company=self.company_b, code="1000", name="Private cash", account_type="asset")
+        Party.objects.create(company=self.company_b, code="P-1", name="Private party", kind=Party.Kind.CUSTOMER)
+        year = FiscalYear.objects.create(
+            company=self.company_b, code="2026", name="2026",
+            start_date=date(2026, 1, 1), end_date=date(2026, 12, 31),
+        )
+        period = AccountingPeriod.objects.create(
+            fiscal_year=year, period_number=1, name="January",
+            start_date=date(2026, 1, 1), end_date=date(2026, 1, 31),
+        )
+        self.entry_b = JournalEntry.objects.create(
+            company=self.company_b, fiscal_year=year, period=period,
+            entry_date=date(2026, 1, 10), description="Private journal",
+        )
+
+    def test_non_member_cannot_open_another_company_pages(self):
+        self.client.force_login(self.outsider)
+        paths = [
+            reverse("dashboard:company_overview", args=[self.company_b.pk]),
+            reverse("dashboard:accounts", args=[self.company_b.pk]),
+            reverse("dashboard:parties", args=[self.company_b.pk]),
+            reverse("dashboard:journals", args=[self.company_b.pk]),
+            reverse("dashboard:journal_detail", args=[self.company_b.pk, self.entry_b.pk]),
+        ]
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 404)
+
+    def test_member_cannot_use_another_company_journal_id(self):
+        self.client.force_login(self.member)
+        response = self.client.get(reverse("dashboard:journal_detail", args=[self.company_a.pk, self.entry_b.pk]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_viewer_cannot_create_accounts_parties_or_journals(self):
+        self.client.force_login(self.viewer)
+        cases = [
+            (reverse("dashboard:accounts", args=[self.company_a.pk]), {"code": "1000", "name": "Blocked", "account_type": "asset"}),
+            (reverse("dashboard:parties", args=[self.company_a.pk]), {"code": "P-1", "name": "Blocked", "kind": "customer"}),
+            (reverse("dashboard:journals", args=[self.company_a.pk]), {}),
+        ]
+        for path, data in cases:
+            with self.subTest(path=path):
+                self.assertEqual(self.client.post(path, data).status_code, 403)
+
+    def test_owner_can_open_only_their_company(self):
+        self.client.force_login(self.member)
+        self.assertEqual(self.client.get(reverse("dashboard:company_overview", args=[self.company_a.pk])).status_code, 200)
+        self.assertEqual(self.client.get(reverse("dashboard:company_overview", args=[self.company_b.pk])).status_code, 404)
+
+    def test_superuser_can_access_company_for_platform_support(self):
+        admin = get_user_model().objects.create_superuser(
+            username="platform_admin", email="admin@example.test", password="Strong-test-pass-928!",
+        )
+        self.client.force_login(admin)
+        self.assertEqual(self.client.get(reverse("dashboard:company_overview", args=[self.company_b.pk])).status_code, 200)
