@@ -185,6 +185,20 @@ class JournalLine(models.Model):
             models.CheckConstraint(condition=Q(base_debit__gt=0, base_credit=0) | Q(base_credit__gt=0, base_debit=0), name="journal_line_one_base_side"),
         ]
 
+    def save(self, *args, **kwargs):
+        if self.pk:
+            previous = type(self).objects.filter(pk=self.pk).values_list("entry__status", flat=True).first()
+            if previous == JournalEntry.Status.POSTED:
+                raise ValidationError("تفاصيل القيد المرحّل غير قابلة للتعديل.")
+        if self.entry_id and self.entry.status == JournalEntry.Status.POSTED:
+            raise ValidationError("لا يمكن إضافة تفاصيل إلى قيد مرحّل.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if self.entry.status == JournalEntry.Status.POSTED:
+            raise ValidationError("لا يمكن حذف تفاصيل قيد مرحّل.")
+        return super().delete(*args, **kwargs)
+
     def clean(self):
         super().clean()
         errors = {}
