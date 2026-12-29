@@ -5,6 +5,7 @@ from django.db.models import Max
 from django.utils import timezone
 from .models import JournalEntry, JournalLine, FiscalYear, AccountingPeriod
 from currencies.models import Currency, CompanyCurrency
+from audit.models import AuditLog
 
 
 def _round(value, places):
@@ -30,7 +31,7 @@ def _assert_open(entry):
 def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, exchange_rate=None, description=""):
     entry = JournalEntry.objects.select_for_update().select_related("company", "fiscal_year", "period").get(pk=entry_id)
     _assert_open(entry)
-    account = Account = entry.company.accounts.filter(pk=account_id, is_active=True, is_group=False, allow_entries=True).first()
+    account = entry.company.accounts.filter(pk=account_id, is_active=True, is_group=False, allow_entries=True).first()
     if account is None:
         raise ValidationError("الحساب غير متاح لهذه الشركة.")
     base_currency = Currency.objects.filter(code=entry.company.base_currency, is_active=True).first()
@@ -70,6 +71,12 @@ def post_journal_entry(entry_id, user):
     lines = list(entry.lines.select_related("account", "currency").order_by("pk"))
     if len(lines) < 2:
         raise ValidationError("لا يمكن ترحيل قيد يحتوي على أقل من سطرين.")
+    for line in lines:
+        if line.account.company_id != entry.company_id or line.account.is_group or not line.account.allow_entries:
+            raise ValidationError("يوجد حساب غير صالح أو تابع لشركة أخرى داخل القيد.")
+        if line.currency_id and not line.currency.is_active:
+            raise ValidationError("يوجد سطر يستخدم عملة غير نشطة.")
+        line.full_clean()
     debit = sum((line.base_debit for line in lines), Decimal("0"))
     credit = sum((line.base_credit for line in lines), Decimal("0"))
     if debit <= 0 or debit != credit:
@@ -81,4 +88,14 @@ def post_journal_entry(entry_id, user):
     entry.posted_at = timezone.now()
     entry.posted_by = user
     entry.save(update_fields=["entry_number", "status", "posted_at", "posted_by", "updated_at"])
+    AuditLog.objects.create(
+        company=entry.company,
+        user=user,
+        action=AuditLog.Action.POST,
+        entity_type="JournalEntry",
+        object_id=str(entry.pk),
+        object_label=str(entry),
+        changes={"entry_number": entry.entry_number, "base_debit": str(debit), "base_credit": str(credit)},
+        reason="ترحيل قيد يومية",
+    )
     return entry
