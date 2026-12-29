@@ -44,6 +44,10 @@ class CompanyCurrency(models.Model):
         super().clean()
         if self.is_default and not self.is_enabled:
             raise ValidationError({"is_default": "لا يمكن جعل عملة معطلة هي العملة الأساسية للشركة."})
+        if self.is_default and self.company_id and self.currency_id:
+            company = self.company
+            if self.currency.code != company.base_currency:
+                raise ValidationError({"currency": "العملة الأساسية المحددة يجب أن تطابق العملة الأساسية المسجلة للشركة."})
 
 
 class ExchangeRate(models.Model):
