@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>إعداد مالك FINORA</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f7f5;color:#182b25;font-family:Tahoma,Arial,sans-serif;padding:24px}
+    main{width:min(100%,480px);background:#fff;border:1px solid #e3ebe6;border-radius:18px;padding:32px;box-shadow:0 16px 48px #173c2b12}
+    h1{margin:0 0 10px;font-size:25px}p{color:#60736a;line-height:1.8;margin:0 0 22px}
+    label{display:block;font-weight:600;margin:16px 0 7px}input{width:100%;padding:13px;border:1px solid #ccd9d1;border-radius:9px;font:inherit}
+    button{width:100%;margin-top:24px;padding:14px;border:0;border-radius:9px;background:#16845b;color:white;font:inherit;font-weight:700;cursor:pointer}
+    .notice{padding:11px 13px;background:#fff3e8;border-radius:8px;color:#8a4c18;margin:10px 0}
+    .brand{color:#16845b;font-weight:800;letter-spacing:1px;margin-bottom:20px}
+  </style>
+</head>
+<body>
+<main>
+  <div class="brand">FINORA</div>
+  <h1>إنشاء حساب المالك الأول</h1>
+  <p>هذه خطوة إعداد لمرة واحدة. اختر كلمة مرور قوية؛ لن تظهر كلمة المرور في أي مكان بعد إرسال النموذج.</p>
+  {% if messages %}{% for message in messages %}<div class="notice">{{ message }}</div>{% endfor %}{% endif %}
+  <form method="post" autocomplete="off">
+    {% csrf_token %}
+    <label for="username">اسم المستخدم</label>
+    <input id="username" name="username" value="{{ username }}" readonly>
+    <label for="email">البريد الإلكتروني (اختياري)</label>
+    <input id="email" name="email" type="email" autocomplete="email">
+    <label for="setup_token">رمز التفعيل المؤقت</label>
+    <input id="setup_token" name="setup_token" type="password" required autocomplete="off">
+    <label for="password">كلمة المرور الجديدة</label>
+    <input id="password" name="password" type="password" required minlength="12" autocomplete="new-password">
+    <label for="password_confirm">تأكيد كلمة المرور</label>
+    <input id="password_confirm" name="password_confirm" type="password" required minlength="12" autocomplete="new-password">
+    <button type="submit">إنشاء حساب المالك والدخول</button>
+  </form>
+</main>
+</body>
+</html>
