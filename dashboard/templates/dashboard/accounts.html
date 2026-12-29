@@ -1,0 +1,7 @@
+{% extends "dashboard/base.html" %}{% block title %}FINORA | دليل الحسابات{% endblock %}{% block content %}
+<p><a href="{% url 'dashboard:company_overview' company.id %}">← العودة إلى الشركة</a></p><h1>دليل الحسابات — {{ company.name }}</h1>
+{% if can_edit %}<section class="card"><h2>إضافة حساب</h2><form method="post">{% csrf_token %}<div class="form-grid"><div><label>الرمز</label><input name="code" required></div><div><label>الاسم</label><input name="name" required></div>
+<div><label>النوع</label><select name="account_type">{% for v,l in types %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
+<div><label>الحساب الأب</label><select name="parent"><option value="">بدون</option>{% for g in groups %}<option value="{{ g.id }}">{{ g.code }} — {{ g.name }}</option>{% endfor %}</select></div></div>
+<label><input style="width:auto" type="checkbox" name="is_group"> حساب تجميعي</label><button type="submit">حفظ الحساب</button></form></section>{% endif %}
+<section class="card"><h2>الحسابات</h2>{% if accounts %}<table><tr><th>الرمز</th><th>الحساب</th><th>النوع</th><th>الأب</th><th>التصنيف</th></tr>{% for a in accounts %}<tr><td>{{ a.code }}</td><td>{{ a.name }}</td><td>{{ a.get_account_type_display }}</td><td>{{ a.parent.name|default:"—" }}</td><td>{% if a.is_group %}تجميعي{% else %}تفصيلي{% endif %}</td></tr>{% endfor %}</table>{% else %}<p class="empty">لم تتم إضافة حسابات بعد.</p>{% endif %}</section>{% endblock %}
