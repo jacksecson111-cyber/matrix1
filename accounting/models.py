@@ -202,10 +202,17 @@ class JournalLine(models.Model):
     def clean(self):
         super().clean()
         errors = {}
-        if self.entry_id and self.account_id and self.account.company_id != self.entry.company_id:
-            errors["account"] = "لا يمكن استخدام حساب تابع لشركة أخرى."
+        if self.entry_id and self.account_id:
+            if self.account.company_id != self.entry.company_id:
+                errors["account"] = "لا يمكن استخدام حساب تابع لشركة أخرى."
+            elif self.account.is_group or not self.account.allow_entries:
+                errors["account"] = "الحساب التجميعي أو غير القابل للقيود لا يقبل التسجيل."
         if self.currency_id and not self.currency.is_active:
             errors["currency"] = "العملة غير نشطة."
+        if self.entry_id and self.currency_id and self.currency.code != self.entry.company.base_currency:
+            from currencies.models import CompanyCurrency
+            if not CompanyCurrency.objects.filter(company_id=self.entry.company_id, currency_id=self.currency_id, is_enabled=True).exists():
+                errors["currency"] = "العملة غير مفعلة لهذه الشركة."
         if self.entry_id and self.entry.status == JournalEntry.Status.POSTED:
             errors["entry"] = "لا يمكن تعديل تفاصيل قيد مرحّل."
         if errors:
