@@ -1,0 +1,9 @@
+{% extends "dashboard/base.html" %}{% block title %}FINORA | شركة جديدة{% endblock %}{% block content %}
+<h1>إنشاء شركة جديدة</h1><p class="muted">ستُنشأ مساحة بيانات مستقلة، ويصبح حسابك مالكاً لها.</p><section class="card"><form method="post">{% csrf_token %}<div class="form-grid">
+<div><label>رمز الشركة</label><input name="code" maxlength="30" required placeholder="ACME"></div>
+<div><label>اسم الشركة</label><input name="name" required></div>
+<div><label>الدولة (ISO حرفان)</label><input name="country" maxlength="2" required placeholder="BE"></div>
+<div><label>العملة الأساسية</label><select name="base_currency" required><option value="">اختر</option>{% for c in currencies %}<option value="{{ c.code }}">{{ c.code }} — {{ c.name_ar }}</option>{% endfor %}</select></div>
+<div><label>المنطقة الزمنية</label><input name="timezone" required placeholder="Europe/Brussels"></div>
+<div><label>الاسم القانوني</label><input name="legal_name"></div><div><label>الرقم الضريبي</label><input name="tax_number"></div>
+</div><div class="actions"><button type="submit">إنشاء الشركة</button><a href="{% url 'dashboard:companies' %}">إلغاء</a></div></form></section>{% endblock %}
