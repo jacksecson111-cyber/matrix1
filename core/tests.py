@@ -27,3 +27,19 @@ class HealthEndpointTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()['status'], 'not_ready')
         self.assertEqual(response.json()['reason'], 'postgresql_not_configured')
+
+
+class BranchIsolationTests(TestCase):
+    def setUp(self):
+        self.one = Company.objects.create(code="BR1", name="First", country="SY", base_currency="SYP", timezone="Asia/Damascus")
+        self.two = Company.objects.create(code="BR2", name="Second", country="BE", base_currency="EUR", timezone="Europe/Brussels")
+
+    def test_branch_codes_are_unique_per_company_not_globally(self):
+        Branch.objects.create(company=self.one, code="MAIN", name="Main")
+        Branch.objects.create(company=self.two, code="MAIN", name="Main")
+        self.assertEqual(Branch.objects.filter(code="MAIN").count(), 2)
+
+    def test_company_cannot_have_two_head_offices(self):
+        Branch.objects.create(company=self.one, code="HQ1", name="HQ 1", is_head_office=True)
+        with self.assertRaises(Exception):
+            Branch.objects.create(company=self.one, code="HQ2", name="HQ 2", is_head_office=True)
