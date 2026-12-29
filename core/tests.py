@@ -20,3 +20,10 @@ class HealthEndpointTests(TestCase):
         self.assertEqual(response.json()['status'], 'ok')
         self.assertEqual(response.json()['application'], 'FINORA')
         self.assertIn('database_configured', response.json())
+
+
+    def test_readiness_requires_postgresql(self):
+        response = self.client.get('/health/ready/')
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()['status'], 'not_ready')
+        self.assertEqual(response.json()['reason'], 'postgresql_not_configured')
