@@ -179,7 +179,7 @@ def journal_detail(request, company_id, entry_id):
     can_edit = _can_edit(request, membership) and entry.status == JournalEntry.Status.DRAFT
     lines = entry.lines.select_related("account", "currency").order_by("pk")
     base_currency = Currency.objects.filter(code=company.base_currency).first()
-    if request.method == "POST":
+    if request.method == "POST" and request.POST.get("action") != "post":
         if not can_edit:
             return HttpResponseForbidden("القيد غير قابل للتعديل.")
         try:
@@ -193,13 +193,6 @@ def journal_detail(request, company_id, entry_id):
             messages.success(request, "تمت إضافة سطر القيد.")
             return redirect("dashboard:journal_detail", company_id=company.pk, entry_id=entry.pk)
         except (ValidationError, ValueError) as exc:
-            messages.error(request, str(exc))
-    if request.method == "POST" and request.POST.get("action") == "post":
-        try:
-            post_journal_entry(entry.pk, request.user)
-            messages.success(request, "تم ترحيل القيد وتسجيل العملية في سجل التدقيق.")
-            return redirect("dashboard:journal_detail", company_id=company.pk, entry_id=entry.pk)
-        except ValidationError as exc:
             messages.error(request, str(exc))
     return render(request, "dashboard/journal_detail.html", {
         "company": company, "entry": entry, "lines": lines, "can_edit": can_edit,
