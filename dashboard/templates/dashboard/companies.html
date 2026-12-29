@@ -1,0 +1,4 @@
+{% extends "dashboard/base.html" %}{% block title %}FINORA | الشركات{% endblock %}{% block content %}
+<h1>الشركات</h1><p class="muted">لا تظهر هنا إلا الشركات التي تملك صلاحية الوصول إليها.</p>
+<div class="grid">{% for company in companies %}<article class="card"><span class="pill">{{ company.code }}</span><h2>{{ company.name }}</h2><p class="muted">{{ company.country }} · {{ company.base_currency }}</p></article>{% empty %}<article class="card"><h2>لا توجد شركات مرتبطة بحسابك</h2><p class="muted">أضف عضوية من لوحة الإدارة بعد إعداد حساب المالك.</p></article>{% endfor %}</div>
+{% endblock %}
