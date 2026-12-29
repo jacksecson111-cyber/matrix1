@@ -15,7 +15,9 @@ import os
 def _secure_setup_response(response):
     response["Cache-Control"] = "no-store, max-age=0"
     response["Pragma"] = "no-cache"
-    response["Referrer-Policy"] = "no-referrer"
+    # Django requires a same-origin Referer on HTTPS POSTs when Origin is absent.
+    # "no-referrer" can cause browsers to send Origin: null, which must be rejected.
+    response["Referrer-Policy"] = "same-origin"
     response["X-Content-Type-Options"] = "nosniff"
     return response
 
