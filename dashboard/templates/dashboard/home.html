@@ -1,7 +1,7 @@
 {% extends "dashboard/base.html" %}{% block title %}FINORA | لوحة التحكم{% endblock %}{% block content %}
 <span class="pill">مساحة العمل المالية</span><h1>مرحباً {{ request.user.get_short_name|default:request.user.username }}</h1>
 <p class="muted">إدارة شركاتك وعملياتك المالية من مساحة واحدة مستقلة وآمنة.</p>
-<div class="grid"><section class="card"><h2>الشركات المتاحة</h2><strong style="font-size:30px">{{ companies|length }}</strong><p class="muted">الشركات التي تملك صلاحية الوصول إليها.</p><a href="/companies/">عرض الشركات ←</a></section>
+<div class="grid"><section class="card"><h2>الشركات المتاحة</h2><strong style="font-size:30px">{{ companies|length }}</strong><p class="muted">الشركات التي تملك صلاحية الوصول إليها.</p><a href="{% url "dashboard:companies" %}">عرض الشركات ←</a><p><a href="{% url "dashboard:company_create" %}">إنشاء شركة جديدة</a></p></section>
 <section class="card"><h2>العضويات النشطة</h2><strong style="font-size:30px">{{ membership_count }}</strong><p class="muted">عضوياتك الفعالة عبر مساحات العمل.</p></section>
 <section class="card"><h2>حالة المنصة</h2><strong>الأساس التشغيلي</strong><p class="muted">يجري ربط وحدات المحاسبة والعمليات تباعاً.</p></section></div>
 {% endblock %}
