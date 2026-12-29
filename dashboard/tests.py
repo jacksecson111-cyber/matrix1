@@ -8,7 +8,7 @@ class CompanyIsolationViewTests(TestCase):
         User = get_user_model()
         self.user = User.objects.create_user(username="alice", password="test-password-123")
         self.other = User.objects.create_user(username="bob", password="test-password-123")
-        self.visible = Company.objects.create(code="A1", name="Visible Co", country="BE", base_currency="EUR")
+        self.visible = Company.objects.create(code="A1", name="Visible Co", country="BE", base_currency="EUR", timezone="Europe/Brussels")
         self.hidden = Company.objects.create(code="B1", name="Hidden Co", country="BE", base_currency="EUR")
         CompanyMembership.objects.create(company=self.visible, user=self.user, role=CompanyMembership.VIEWER)
         CompanyMembership.objects.create(company=self.hidden, user=self.other, role=CompanyMembership.OWNER)
