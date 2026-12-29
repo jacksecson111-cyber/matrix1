@@ -1,4 +1,5 @@
 {% extends "dashboard/base.html" %}{% block title %}FINORA | الشركات{% endblock %}{% block content %}
-<h1>الشركات</h1><p class="muted">لا تظهر هنا إلا الشركات التي تملك صلاحية الوصول إليها.</p>
-<div class="grid">{% for company in companies %}<article class="card"><span class="pill">{{ company.code }}</span><h2>{{ company.name }}</h2><p class="muted">{{ company.country }} · {{ company.base_currency }}</p></article>{% empty %}<article class="card"><h2>لا توجد شركات مرتبطة بحسابك</h2><p class="muted">أضف عضوية من لوحة الإدارة بعد إعداد حساب المالك.</p></article>{% endfor %}</div>
+<div class="actions"><a class="button" href="{% url 'dashboard:company_create' %}">+ إنشاء شركة</a></div>
+<h1>الشركات</h1><p class="muted">لكل شركة بيانات ومستخدمون وإعدادات مالية مستقلة.</p>
+<div class="grid">{% for company in companies %}<a class="card" href="{% url 'dashboard:company_overview' company.id %}"><span class="pill">{{ company.code }}</span><h2>{{ company.name }}</h2><p class="muted">{{ company.country }} · {{ company.base_currency }}</p><strong>فتح مساحة الشركة ←</strong></a>{% empty %}<article class="card"><h2>لا توجد شركات مرتبطة بحسابك</h2><p class="muted">أنشئ شركتك الأولى لبدء استخدام FINORA.</p><a class="button" href="{% url 'dashboard:company_create' %}">إنشاء شركة</a></article>{% endfor %}</div>
 {% endblock %}
