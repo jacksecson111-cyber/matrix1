@@ -99,7 +99,7 @@ def company_overview(request, company_id):
         "account_count": Account.objects.filter(company=company).count(),
         "party_count": Party.objects.filter(company=company).count(),
         "journal_count": JournalEntry.objects.filter(company=company).count(),
-        "recent_audit": AuditLog.objects.filter(company=company).select_related("user")[:8],
+        "recent_audit": AuditLog.objects.filter(company=company).select_related("user")[:8] if (request.user.is_superuser or (membership is not None and membership.role in {CompanyMembership.OWNER, CompanyMembership.ADMIN, CompanyMembership.ACCOUNTANT})) else AuditLog.objects.none(),
     }
     return render(request, "dashboard/company.html", context)
 
