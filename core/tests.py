@@ -11,3 +11,12 @@ class CompanyMembershipTests(TestCase):
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
                 CompanyMembership.objects.create(company=company, user=user, role=CompanyMembership.ADMIN)
+
+
+class HealthEndpointTests(TestCase):
+    def test_health_endpoint_is_database_independent(self):
+        response = self.client.get('/health/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'ok')
+        self.assertEqual(response.json()['application'], 'FINORA')
+        self.assertIn('database_configured', response.json())
