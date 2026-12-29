@@ -9,6 +9,7 @@ from django.http import JsonResponse, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import include, path
 import hmac
+import logging
 import os
 
 
@@ -18,6 +19,25 @@ def _secure_setup_response(response):
     response["Referrer-Policy"] = "no-referrer"
     response["X-Content-Type-Options"] = "nosniff"
     return response
+
+
+
+def csrf_failure(request, reason=""):
+    logger = logging.getLogger("django.security.csrf")
+    logger.warning(
+        "FINORA_CSRF_REJECTED reason=%s method=%s path=%s host=%s origin_present=%s referer_present=%s csrf_cookie_present=%s csrf_form_present=%s",
+        reason,
+        request.method,
+        request.path,
+        request.get_host(),
+        bool(request.META.get("HTTP_ORIGIN")),
+        bool(request.META.get("HTTP_REFERER")),
+        bool(request.COOKIES.get("csrftoken")),
+        bool(request.POST.get("csrfmiddlewaretoken")),
+    )
+    response = HttpResponse("تم رفض الطلب لأسباب تتعلق بحماية CSRF. أعد تحميل الصفحة وحاول مجدداً.")
+    response.status_code = 403
+    return _secure_setup_response(response)
 
 
 def first_owner_setup(request):
