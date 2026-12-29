@@ -12,6 +12,14 @@ import hmac
 import os
 
 
+def _secure_setup_response(response):
+    response["Cache-Control"] = "no-store, max-age=0"
+    response["Pragma"] = "no-cache"
+    response["Referrer-Policy"] = "no-referrer"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 def first_owner_setup(request):
     User = get_user_model()
     if User.objects.filter(is_superuser=True).exists():
@@ -47,8 +55,7 @@ def first_owner_setup(request):
                     user.save()
                 login(request, user)
                 response = redirect("dashboard:home")
-                response["Cache-Control"] = "no-store"
-                return response
+                return _secure_setup_response(response)
             except Exception as exc:
                 from django.core.exceptions import ValidationError
                 if isinstance(exc, ValidationError):
@@ -56,9 +63,8 @@ def first_owner_setup(request):
                 else:
                     messages.error(request, "تعذر إنشاء الحساب. تحقق من البيانات وحاول مجدداً.")
     response = render(request, "registration/first_owner_setup.html", {"username": "MidoA25"})
-    response["Cache-Control"] = "no-store"
     response["X-Robots-Tag"] = "noindex, nofollow"
-    return response
+    return _secure_setup_response(response)
 
 
 def readiness(request):
