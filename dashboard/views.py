@@ -1,4 +1,5 @@
-from decimal import Decimal
+from calendar import monthrange
+from datetime import date
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -70,7 +71,20 @@ def company_create(request):
                     )
                     CompanyMembership.objects.create(company=company, user=request.user, role=CompanyMembership.OWNER)
                     CompanyCurrency.objects.create(company=company, currency=base_currency, is_enabled=True, is_default=True)
-                messages.success(request, "تم إنشاء الشركة ومساحة بياناتها المستقلة.")
+                    year_value = date.today().year
+                    fiscal_year = FiscalYear.objects.create(
+                        company=company, code=str(year_value), name=str(year_value),
+                        start_date=date(year_value, 1, 1), end_date=date(year_value, 12, 31),
+                    )
+                    for month in range(1, 13):
+                        last_day = monthrange(year_value, month)[1]
+                        AccountingPeriod.objects.create(
+                            fiscal_year=fiscal_year, period_number=month,
+                            name=f"{year_value}-{month:02d}",
+                            start_date=date(year_value, month, 1),
+                            end_date=date(year_value, month, last_day),
+                        )
+                messages.success(request, "تم إنشاء الشركة ومساحة بياناتها المستقلة والسنة المالية الأولى.")
                 return redirect("dashboard:company_overview", company_id=company.pk)
             except IntegrityError:
                 messages.error(request, "رمز الشركة مستخدم مسبقاً. اختر رمزاً آخر.")
