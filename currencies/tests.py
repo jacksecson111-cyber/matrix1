@@ -9,9 +9,11 @@ class CompanyCurrencyIsolationTests(TestCase):
     def setUp(self):
         self.one = Company.objects.create(code="CO1", name="Company One", country="SY", base_currency="SYP", timezone="Asia/Damascus")
         self.two = Company.objects.create(code="CO2", name="Company Two", country="BE", base_currency="EUR", timezone="Europe/Brussels")
+        self.syp = Currency.objects.create(code="SYP", name_ar="ليرة سورية", decimal_places=2)
         self.usd = Currency.objects.create(code="USD", name_ar="دولار", decimal_places=2)
         self.eur = Currency.objects.create(code="EUR", name_ar="يورو", decimal_places=2)
-        CompanyCurrency.objects.create(company=self.one, currency=self.usd, is_default=True)
+        CompanyCurrency.objects.create(company=self.one, currency=self.syp, is_default=True)
+        CompanyCurrency.objects.create(company=self.one, currency=self.usd)
         CompanyCurrency.objects.create(company=self.one, currency=self.eur)
         CompanyCurrency.objects.create(company=self.two, currency=self.eur, is_default=True)
 
@@ -26,3 +28,13 @@ class CompanyCurrencyIsolationTests(TestCase):
         rate = ExchangeRate(company=self.two, from_currency=self.usd, to_currency=self.eur, rate=Decimal("0.92"), effective_date=date(2026, 12, 29))
         with self.assertRaises(ValidationError):
             rate.full_clean()
+
+    def test_company_base_currency_must_be_its_default_enabled_currency(self):
+        invalid = CompanyCurrency(company=self.one, currency=self.usd, is_default=True)
+        with self.assertRaises(ValidationError):
+            invalid.full_clean()
+
+    def test_disabled_currency_cannot_be_default(self):
+        setting = CompanyCurrency(company=self.one, currency=self.syp, is_enabled=False, is_default=True)
+        with self.assertRaises(ValidationError):
+            setting.full_clean()
