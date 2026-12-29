@@ -50,3 +50,110 @@ class JournalEngineTests(TestCase):
         line = add_journal_line(self.entry.pk, self.cash.pk, debit="10", currency_id=self.usd.pk, exchange_rate="0.92")
         self.assertEqual(line.exchange_rate, Decimal("0.92"))
         self.assertEqual(line.base_debit, Decimal("9.20"))
+
+
+class AccountingIntegrityRegressionTests(TestCase):
+    def setUp(self):
+        self.company_a = Company.objects.create(
+            code="INT-A", name="Integrity A", country="BE",
+            base_currency="EUR", timezone="Europe/Brussels",
+        )
+        self.company_b = Company.objects.create(
+            code="INT-B", name="Integrity B", country="US",
+            base_currency="USD", timezone="America/New_York",
+        )
+        self.year_a = FiscalYear.objects.create(
+            company=self.company_a, code="2026", name="FY 2026",
+            start_date=date(2026, 1, 1), end_date=date(2026, 12, 31),
+        )
+        self.period_a = AccountingPeriod.objects.create(
+            fiscal_year=self.year_a, period_number=1, name="January",
+            start_date=date(2026, 1, 1), end_date=date(2026, 1, 31),
+        )
+        self.account_a = Account.objects.create(
+            company=self.company_a, code="1000", name="Cash", account_type="asset",
+        )
+        self.account_b = Account.objects.create(
+            company=self.company_b, code="1000", name="Cash", account_type="asset",
+        )
+
+    def test_fiscal_year_overlap_is_rejected_within_company(self):
+        overlapping = FiscalYear(
+            company=self.company_a, code="2026-2", name="Overlapping",
+            start_date=date(2026, 6, 1), end_date=date(2027, 5, 31),
+        )
+        with self.assertRaises(ValidationError):
+            overlapping.full_clean()
+
+    def test_other_company_can_use_same_fiscal_dates(self):
+        other_year = FiscalYear(
+            company=self.company_b, code="2026", name="FY 2026",
+            start_date=date(2026, 1, 1), end_date=date(2026, 12, 31),
+        )
+        other_year.full_clean()
+
+    def test_period_must_fit_inside_fiscal_year(self):
+        period = AccountingPeriod(
+            fiscal_year=self.year_a, period_number=2, name="Outside",
+            start_date=date(2025, 12, 1), end_date=date(2026, 1, 31),
+        )
+        with self.assertRaises(ValidationError):
+            period.full_clean()
+
+    def test_journal_rejects_another_company_fiscal_year(self):
+        year_b = FiscalYear.objects.create(
+            company=self.company_b, code="2026", name="FY 2026",
+            start_date=date(2026, 1, 1), end_date=date(2026, 12, 31),
+        )
+        period_b = AccountingPeriod.objects.create(
+            fiscal_year=year_b, period_number=1, name="January",
+            start_date=date(2026, 1, 1), end_date=date(2026, 1, 31),
+        )
+        entry = JournalEntry(
+            company=self.company_a, fiscal_year=year_b, period=period_b,
+            entry_date=date(2026, 1, 10), description="Cross-company attempt",
+        )
+        with self.assertRaises(ValidationError):
+            entry.full_clean()
+
+    def test_journal_line_rejects_account_from_another_company(self):
+        from .models import JournalLine
+        entry = JournalEntry.objects.create(
+            company=self.company_a, fiscal_year=self.year_a, period=self.period_a,
+            entry_date=date(2026, 1, 10), description="Draft",
+        )
+        line = JournalLine(
+            entry=entry, account=self.account_b,
+            debit=Decimal("10.00"), base_debit=Decimal("10.00"),
+        )
+        with self.assertRaises(ValidationError):
+            line.full_clean()
+
+    def test_posted_journal_entry_cannot_be_updated(self):
+        entry = JournalEntry.objects.create(
+            company=self.company_a, fiscal_year=self.year_a, period=self.period_a,
+            entry_date=date(2026, 1, 10), description="Posted",
+            status=JournalEntry.Status.POSTED, entry_number=1,
+        )
+        entry.description = "Tampered"
+        with self.assertRaises(ValidationError):
+            entry.save()
+
+    def test_posted_journal_lines_cannot_be_updated_or_deleted(self):
+        from .models import JournalLine
+        entry = JournalEntry.objects.create(
+            company=self.company_a, fiscal_year=self.year_a, period=self.period_a,
+            entry_date=date(2026, 1, 10), description="Draft",
+        )
+        line = JournalLine.objects.create(
+            entry=entry, account=self.account_a,
+            debit=Decimal("10.00"), base_debit=Decimal("10.00"),
+        )
+        entry.status = JournalEntry.Status.POSTED
+        entry.entry_number = 1
+        entry.save()
+        line.description = "Tampered"
+        with self.assertRaises(ValidationError):
+            line.save()
+        with self.assertRaises(ValidationError):
+            line.delete()
