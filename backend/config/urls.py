@@ -30,7 +30,7 @@ def temporary_migrate(request):
     expected = os.environ.get("FINORA_MIGRATION_TOKEN", "")
     supplied = request.POST.get("token", "")
     if not expected or not supplied or not secrets.compare_digest(expected, supplied):
-        return JsonResponse({"status": "forbidden"}, status=403)
+        return JsonResponse({"status": "forbidden", "token_configured": bool(expected), "expected_length": len(expected), "received_length": len(supplied)}, status=403)
     try:
         call_command("migrate", interactive=False, verbosity=0)
     except Exception:
