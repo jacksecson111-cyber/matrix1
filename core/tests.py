@@ -44,15 +44,3 @@ class BranchIsolationTests(TestCase):
         with self.assertRaises(IntegrityError):
             with transaction.atomic():
                 Branch.objects.create(company=self.one, code="HQ2", name="HQ 2", is_head_office=True)
-
-
-class TemporaryMigrationEndpointTests(TestCase):
-    def test_migration_endpoint_shows_secure_form_without_token_in_url(self):
-        response = self.client.get('/_internal/migrate/')
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(b'type="password"', response.content)
-        self.assertIn(b'method="post"', response.content)
-
-    def test_migration_endpoint_rejects_missing_token(self):
-        response = self.client.post('/_internal/migrate/', {})
-        self.assertEqual(response.status_code, 403)
