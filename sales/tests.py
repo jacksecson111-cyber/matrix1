@@ -67,6 +67,19 @@ class InvoiceIsolationTests(TestCase):
         with self.assertRaises(ValidationError):
             Payment.objects.create(invoice=invoice, payment_date=date(2026,1,3), amount=Decimal("60"))
 
+    def test_deleting_draft_invoice_line_recalculates_all_totals(self):
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, issue_date=date(2026,1,1))
+        first = InvoiceLine.objects.create(invoice=invoice, description="First", quantity=1, unit_price=Decimal("30"), tax_rate=10)
+        InvoiceLine.objects.create(invoice=invoice, description="Second", quantity=2, unit_price=Decimal("20"), discount_amount=Decimal("5"))
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.grand_total, Decimal("69.0000"))
+        first.delete()
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.subtotal, Decimal("40.0000"))
+        self.assertEqual(invoice.discount_total, Decimal("5.0000"))
+        self.assertEqual(invoice.tax_total, Decimal("0.0000"))
+        self.assertEqual(invoice.grand_total, Decimal("35.0000"))
+
 
     def test_invoice_print_is_company_scoped_and_available_to_viewer(self):
         viewer = get_user_model().objects.create_user(username="invoice-print-viewer", password="test-password")
