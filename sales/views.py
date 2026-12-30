@@ -155,7 +155,7 @@ def invoice_detail(request, company_id, invoice_id):
     invoice.refresh_from_db()
     return render(request, "sales/invoice_detail.html", {
         "company": company, "invoice": invoice, "lines": invoice.lines.all(),
-        "payments": invoice.payments.all(), "editable": editable,
+        "payments": invoice.payments.all(), "editable": editable, "can_edit": can_edit,
         "can_pay": can_edit and invoice.status == Invoice.Status.ISSUED and invoice.balance_due > 0,
         "today": date.today().isoformat(),
     })
