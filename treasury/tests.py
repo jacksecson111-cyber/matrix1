@@ -169,3 +169,31 @@ class TreasuryWorkflowTests(TestCase):
                 transfer_date=date(2026, 1, 16), amount=Decimal("10"),
                 description="Invalid cross-currency transfer", created_by=self.owner,
             )
+
+
+    def test_treasury_exports_include_internal_transfers(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from docx import Document
+        from treasury.models import TreasuryTransfer
+        from treasury.services import post_treasury_transfer
+        bank_gl = Account.objects.create(company=self.company, code="1010", name="Export Bank", account_type="asset")
+        bank = TreasuryAccount.objects.create(
+            company=self.company, name="Export Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=bank_gl, currency=self.eur, bank_name="Test Bank",
+        )
+        transfer = TreasuryTransfer.objects.create(
+            company=self.company, source_account=self.treasury, destination_account=bank,
+            transfer_date=date(2026, 1, 16), amount=Decimal("10"),
+            description="Export transfer", created_by=self.owner,
+        )
+        post_treasury_transfer(transfer.pk, self.owner)
+        self.client.force_login(self.owner)
+        excel = self.client.get(reverse("treasury:transaction_export", args=[self.company.pk, "excel"]))
+        self.assertEqual(excel.status_code, 200)
+        workbook = load_workbook(BytesIO(excel.content))
+        self.assertIn("التحويلات الداخلية", workbook.sheetnames)
+        word = self.client.get(reverse("treasury:transaction_export", args=[self.company.pk, "word"]))
+        self.assertEqual(word.status_code, 200)
+        document = Document(BytesIO(word.content))
+        self.assertTrue(any("التحويلات الداخلية" in paragraph.text for paragraph in document.paragraphs))
