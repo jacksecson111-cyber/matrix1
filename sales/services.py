@@ -121,9 +121,21 @@ def post_payment_to_journal(payment_id, user):
         raise ValidationError("يوجد قيد سابق غير مرحّل لهذه الدفعة؛ راجعه قبل المتابعة.")
 
     profile = InvoiceAccountingProfile.objects.filter(company=invoice.company).first()
-    if profile is None or profile.cash_account_id is None:
-        raise ValidationError("حدد حساب الصندوق في إعدادات ربط حسابات الفواتير أولاً.")
+    if profile is None:
+        raise ValidationError("لم تُضبط حسابات ترحيل الفواتير لهذه الشركة.")
     profile.full_clean()
+    treasury_account = payment.treasury_account
+    if treasury_account:
+        treasury_account = type(treasury_account).objects.select_for_update().select_related(
+            "gl_account", "currency"
+        ).get(pk=treasury_account.pk, company=invoice.company, is_active=True)
+        if treasury_account.currency_id != invoice.currency_id:
+            raise ValidationError("عملة حساب الصندوق أو البنك لا تطابق عملة الدفعة.")
+        cash_account_id = treasury_account.gl_account_id
+    else:
+        if profile.cash_account_id is None:
+            raise ValidationError("اختر حساب الصندوق أو اربط حساب الصندوق في إعدادات الفواتير.")
+        cash_account_id = profile.cash_account_id
 
     fiscal_year = FiscalYear.objects.filter(
         company=invoice.company, status=FiscalYear.Status.OPEN,
@@ -147,7 +159,7 @@ def post_payment_to_journal(payment_id, user):
     entry.save()
 
     if invoice.kind == Invoice.Kind.SALES:
-        add_journal_line(entry.pk, profile.cash_account_id,
+        add_journal_line(entry.pk, cash_account_id,
                          debit=payment.amount, currency_id=invoice.currency_id,
                          description="قبض من العميل")
         add_journal_line(entry.pk, profile.receivable_account_id,
@@ -157,8 +169,38 @@ def post_payment_to_journal(payment_id, user):
         add_journal_line(entry.pk, profile.payable_account_id,
                          debit=payment.amount, currency_id=invoice.currency_id,
                          description="تخفيض ذمم المورد", party_id=invoice.party_id)
-        add_journal_line(entry.pk, profile.cash_account_id,
+        add_journal_line(entry.pk, cash_account_id,
                          credit=payment.amount, currency_id=invoice.currency_id,
                          description="صرف للمورد")
 
-    return post_journal_entry(entry.pk, user)
+    posted = post_journal_entry(entry.pk, user)
+    if treasury_account:
+        from django.utils import timezone
+        from treasury.models import CashTransaction
+        direction = (
+            CashTransaction.Direction.RECEIPT
+            if invoice.kind == Invoice.Kind.SALES
+            else CashTransaction.Direction.PAYMENT
+        )
+        counterpart_account_id = (
+            profile.receivable_account_id
+            if invoice.kind == Invoice.Kind.SALES
+            else profile.payable_account_id
+        )
+        CashTransaction.objects.create(
+            company=invoice.company,
+            treasury_account=treasury_account,
+            counterpart_account_id=counterpart_account_id,
+            party=invoice.party,
+            transaction_date=payment.payment_date,
+            direction=direction,
+            amount=payment.amount,
+            reference=payment.reference or f"FINORA-PAYMENT-{payment.pk}",
+            description=f"دفعة فاتورة {invoice.number or invoice.pk}",
+            status=CashTransaction.Status.POSTED,
+            journal_entry=posted,
+            created_by=user,
+            posted_by=user,
+            posted_at=timezone.now(),
+        )
+    return posted
