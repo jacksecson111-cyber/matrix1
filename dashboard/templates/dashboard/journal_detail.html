@@ -5,5 +5,5 @@
 <div><label>الحساب</label><select name="account" required>{% for a in accounts %}<option value="{{ a.id }}">{{ a.code }} — {{ a.name }}</option>{% endfor %}</select></div>
 <div><label>العملة (فارغة = {{ company.base_currency }})</label><select name="currency"><option value="">العملة الأساسية</option>{% for c in currencies %}<option value="{{ c.id }}">{{ c.code }} — {{ c.name_ar }}</option>{% endfor %}</select></div>
 <div><label>مدين أصلي</label><input type="number" step="0.0001" min="0" name="debit" value="0"></div><div><label>دائن أصلي</label><input type="number" step="0.0001" min="0" name="credit" value="0"></div>
-<div><label>سعر الصرف</label><input type="number" step="0.0000000001" min="0" name="exchange_rate"></div><div><label>البيان</label><input name="line_description"></div></div><button type="submit">إضافة السطر</button></form></section>
+<div><label>سعر الصرف</label><p class="muted">يُحتسب تلقائياً من سجل أسعار الشركة بتاريخ القيد. العملة الأساسية = 1.</p></div><div><label>البيان</label><input name="line_description"></div></div><button type="submit">إضافة السطر</button></form></section>
 <form method="post" action="{% url 'dashboard:journal_post' company.id entry.id %}">{% csrf_token %}<button type="submit">ترحيل القيد</button></form>{% endif %}{% endblock %}
