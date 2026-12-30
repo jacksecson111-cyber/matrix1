@@ -8,7 +8,9 @@ from audit.models import AuditLog
 from .services import post_invoice_to_journal, post_payment_to_journal
 from core.models import Company, CompanyMembership
 from parties.models import Party
-from currencies.models import Currency, CompanyCurrency
+from currencies.models import Currency, CompanyCurrency, ExchangeRate
+from inventory.models import Item, Warehouse, StockBalance, StockMovement
+from inventory.services import post_stock_movement
 from .models import Invoice, InvoiceLine, Payment, InvoiceAccountingProfile, DraftNote
 from treasury.models import TreasuryAccount, CashTransaction
 from io import BytesIO
@@ -127,6 +129,86 @@ class InvoiceJournalPostingTests(TestCase):
         )
         self.year = FiscalYear.objects.create(company=self.company, code="2026", name="2026", start_date=date(2026,1,1), end_date=date(2026,12,31))
         self.period = AccountingPeriod.objects.create(fiscal_year=self.year, period_number=1, name="January", start_date=date(2026,1,1), end_date=date(2026,1,31))
+
+    def _stock_setup(self):
+        inventory_account = Account.objects.create(company=self.company, code="1300", name="Inventory", account_type="asset")
+        cogs_account = Account.objects.create(company=self.company, code="5200", name="COGS", account_type="expense")
+        profile = InvoiceAccountingProfile.objects.get(company=self.company)
+        profile.inventory_account = inventory_account
+        profile.cost_of_goods_sold_account = cogs_account
+        profile.save()
+        item = Item.objects.create(company=self.company, code="STK-1", name="Stock item", kind=Item.Kind.PRODUCT, track_stock=True)
+        warehouse = Warehouse.objects.create(company=self.company, code="WH-1", name="Main warehouse")
+        return inventory_account, cogs_account, item, warehouse
+
+    def test_purchase_invoice_receives_stock_and_debits_inventory(self):
+        inventory_account, _cogs, item, warehouse = self._stock_setup()
+        supplier = Party.objects.create(company=self.company, code="SUP-STK", name="Stock supplier", kind=Party.Kind.SUPPLIER)
+        invoice = Invoice.objects.create(company=self.company, party=supplier, currency=self.eur, kind=Invoice.Kind.PURCHASE, issue_date=date(2026, 1, 5))
+        InvoiceLine.objects.create(invoice=invoice, description="Stock", item=item, warehouse=warehouse, quantity=2, unit_price=Decimal("15"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        entry = post_invoice_to_journal(invoice.pk, self.user)
+        movement = StockMovement.objects.get(reference=f"FINORA-INVOICE-{invoice.pk}")
+        balance = StockBalance.objects.get(company=self.company, item=item, warehouse=warehouse)
+        self.assertEqual(movement.status, StockMovement.Status.POSTED)
+        self.assertEqual(balance.quantity, Decimal("2"))
+        self.assertEqual(balance.inventory_value, Decimal("30.0000"))
+        inventory_line = entry.lines.get(account=inventory_account)
+        self.assertEqual(inventory_line.base_debit, Decimal("30.0000"))
+        self.assertEqual(sum((x.base_debit for x in entry.lines.all()), Decimal("0")), sum((x.base_credit for x in entry.lines.all()), Decimal("0")))
+        self.assertEqual(post_invoice_to_journal(invoice.pk, self.user).pk, entry.pk)
+        self.assertEqual(StockMovement.objects.filter(reference=f"FINORA-INVOICE-{invoice.pk}").count(), 1)
+
+    def test_sales_invoice_uses_weighted_average_and_posts_cogs(self):
+        inventory_account, cogs_account, item, warehouse = self._stock_setup()
+        inbound = StockMovement.objects.create(company=self.company, warehouse=warehouse, item=item, movement_date=date(2026, 1, 4), direction=StockMovement.Direction.IN, quantity=5, unit_cost=Decimal("10"), currency=self.eur, created_by=self.user)
+        post_stock_movement(movement_id=inbound.pk, user=self.user)
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, issue_date=date(2026, 1, 5))
+        InvoiceLine.objects.create(invoice=invoice, description="Stock sale", item=item, warehouse=warehouse, quantity=2, unit_price=Decimal("20"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        entry = post_invoice_to_journal(invoice.pk, self.user)
+        balance = StockBalance.objects.get(company=self.company, item=item, warehouse=warehouse)
+        self.assertEqual(balance.quantity, Decimal("3"))
+        self.assertEqual(balance.inventory_value, Decimal("30.0000"))
+        self.assertEqual(entry.lines.get(account=cogs_account).base_debit, Decimal("20.0000"))
+        self.assertEqual(entry.lines.get(account=inventory_account).base_credit, Decimal("20.0000"))
+        self.assertEqual(sum((x.base_debit for x in entry.lines.all()), Decimal("0")), sum((x.base_credit for x in entry.lines.all()), Decimal("0")))
+
+    def test_insufficient_stock_rolls_back_invoice_journal_and_movements(self):
+        _inventory, _cogs, item, warehouse = self._stock_setup()
+        inbound = StockMovement.objects.create(company=self.company, warehouse=warehouse, item=item, movement_date=date(2026, 1, 4), direction=StockMovement.Direction.IN, quantity=1, unit_cost=Decimal("10"), currency=self.eur, created_by=self.user)
+        post_stock_movement(movement_id=inbound.pk, user=self.user)
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, issue_date=date(2026, 1, 5))
+        InvoiceLine.objects.create(invoice=invoice, description="Too much stock", item=item, warehouse=warehouse, quantity=2, unit_price=Decimal("20"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        with self.assertRaises(ValidationError):
+            post_invoice_to_journal(invoice.pk, self.user)
+        self.assertFalse(JournalEntry.objects.filter(company=self.company, reference=f"FINORA-INVOICE-{invoice.pk}").exists())
+        self.assertFalse(StockMovement.objects.filter(reference=f"FINORA-INVOICE-{invoice.pk}").exists())
+        self.assertEqual(StockBalance.objects.get(item=item, warehouse=warehouse).quantity, Decimal("1"))
+
+    def test_invoice_inventory_uses_saved_invoice_exchange_rate(self):
+        _inventory, _cogs, item, warehouse = self._stock_setup()
+        CompanyCurrency.objects.create(company=self.company, currency=self.usd, is_enabled=True, is_default=False)
+        ExchangeRate.objects.create(company=self.company, from_currency=self.usd, to_currency=self.eur, rate=Decimal("0.8000000000"), effective_date=date(2026, 1, 1))
+        supplier = Party.objects.create(company=self.company, code="SUP-FX", name="FX supplier", kind=Party.Kind.SUPPLIER)
+        invoice = Invoice.objects.create(company=self.company, party=supplier, currency=self.usd, kind=Invoice.Kind.PURCHASE, issue_date=date(2026, 1, 5), exchange_rate=Decimal("0.9000000000"))
+        InvoiceLine.objects.create(invoice=invoice, description="FX stock", item=item, warehouse=warehouse, quantity=1, unit_price=Decimal("100"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        entry = post_invoice_to_journal(invoice.pk, self.user)
+        movement = StockMovement.objects.get(reference=f"FINORA-INVOICE-{invoice.pk}")
+        balance = StockBalance.objects.get(item=item, warehouse=warehouse)
+        self.assertEqual(movement.valuation_exchange_rate, Decimal("0.9000000000"))
+        self.assertEqual(balance.inventory_value, Decimal("90.0000"))
+        self.assertEqual(entry.lines.get(account=_inventory).base_debit, Decimal("90.0000"))
 
     def test_sales_invoice_posts_balanced_journal_once(self):
         invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, number=1, issue_date=date(2026,1,5))
