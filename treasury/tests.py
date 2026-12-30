@@ -207,8 +207,8 @@ class TreasuryWorkflowTests(TestCase):
         statement = BankStatement.objects.create(
             company=self.company, treasury_account=self.treasury, currency=self.eur,
             reference="BANK-2026-01", period_start=date(2026, 1, 1),
-            period_end=date(2026, 1, 31), opening_balance=Decimal("100"),
-            closing_balance=Decimal("225"), created_by=self.owner,
+            period_end=date(2026, 1, 31), opening_balance=Decimal("0"),
+            closing_balance=Decimal("125"), created_by=self.owner,
         )
         line = BankStatementLine.objects.create(
             statement=statement, line_date=date(2026, 1, 15),
@@ -220,6 +220,22 @@ class TreasuryWorkflowTests(TestCase):
         with self.assertRaises(ValidationError):
             completed.reference = "CHANGED"
             completed.save()
+
+    def test_reconciliation_blocks_ledger_opening_and_closing_mismatches(self):
+        from treasury.models import BankStatement
+        from treasury.reconciliation_services import complete_reconciliation, reconciliation_differences
+        statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="LEDGER-CHECK-2026", period_start=date(2026, 2, 1),
+            period_end=date(2026, 2, 28), opening_balance=Decimal("50"),
+            closing_balance=Decimal("50"), created_by=self.owner,
+        )
+        differences = reconciliation_differences(statement)
+        self.assertEqual(differences["ledger_opening_balance"], Decimal("0"))
+        self.assertEqual(differences["opening_balance_difference"], Decimal("50"))
+        self.assertEqual(differences["ledger_closing_difference"], Decimal("50"))
+        with self.assertRaises(ValidationError):
+            complete_reconciliation(statement.pk, self.owner)
 
     def test_reconciliation_blocks_unmatched_lines_and_closing_difference(self):
         from treasury.models import BankStatement, BankStatementLine
@@ -284,8 +300,8 @@ class TreasuryWorkflowTests(TestCase):
                 "reference": "CSV-2026-01",
                 "period_start": "2026-01-01",
                 "period_end": "2026-01-31",
-                "opening_balance": "100",
-                "closing_balance": "225",
+                "opening_balance": "0",
+                "closing_balance": "125",
                 "statement_file": upload,
             },
         )
