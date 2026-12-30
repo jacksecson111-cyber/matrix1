@@ -13,8 +13,10 @@ class InvoiceIsolationTests(TestCase):
         self.other = Company.objects.create(code="IV-B", name="B", country="SY", base_currency="SYP", timezone="Asia/Damascus")
         self.eur = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
         self.usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+        self.syp = Currency.objects.create(code="SYP", name_ar="ليرة سورية", name_en="Syrian Pound")
         CompanyCurrency.objects.create(company=self.company, currency=self.eur, is_enabled=True, is_default=True)
-        CompanyCurrency.objects.create(company=self.other, currency=self.usd, is_enabled=True, is_default=True)
+        CompanyCurrency.objects.create(company=self.other, currency=self.syp, is_enabled=True, is_default=True)
+        CompanyCurrency.objects.create(company=self.other, currency=self.usd, is_enabled=True, is_default=False)
         self.party = Party.objects.create(company=self.company, code="C1", name="Customer", kind=Party.Kind.CUSTOMER)
         self.supplier = Party.objects.create(company=self.company, code="S1", name="Supplier", kind=Party.Kind.SUPPLIER)
 
@@ -29,7 +31,7 @@ class InvoiceIsolationTests(TestCase):
 
     def test_invoice_number_is_company_and_kind_scoped(self):
         first = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, number=1, issue_date=date(2026,1,1))
-        second = Invoice.objects.create(company=self.other, party=Party.objects.create(company=self.other, code="C2", name="B customer", kind=Party.Kind.CUSTOMER), currency=self.usd, kind=Invoice.Kind.SALES, number=1, issue_date=date(2026,1,1))
+        second = Invoice.objects.create(company=self.other, party=Party.objects.create(company=self.other, code="C2", name="B customer", kind=Party.Kind.CUSTOMER), currency=self.syp, kind=Invoice.Kind.SALES, number=1, issue_date=date(2026,1,1))
         self.assertNotEqual(first.company_id, second.company_id)
 
     def test_invoice_line_requires_positive_quantity_and_draft(self):
