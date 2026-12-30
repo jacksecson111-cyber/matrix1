@@ -8,7 +8,7 @@ from django.db.models import Max
 from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from core.models import Company, CompanyMembership
-from currencies.models import CompanyCurrency
+from currencies.models import CompanyCurrency, Currency, ExchangeRate
 from parties.models import Party
 from .models import Invoice, InvoiceLine, Payment
 
@@ -55,10 +55,26 @@ def invoice_create(request, company_id):
         try:
             if kind not in (Invoice.Kind.SALES, Invoice.Kind.PURCHASE) or not party or not currency_setting:
                 raise ValidationError("اختر نوع الفاتورة والطرف والعملة المفعلة للشركة.")
+            issue_day = date.fromisoformat(issue_date)
+            base_currency = Currency.objects.filter(code=company.base_currency, is_active=True).first()
+            if base_currency is None:
+                raise ValidationError("العملة الأساسية للشركة غير موجودة في كتالوج العملات.")
+            if currency_setting.currency_id == base_currency.pk:
+                invoice_rate = Decimal("1")
+            else:
+                stored_rate = ExchangeRate.objects.filter(
+                    company=company,
+                    from_currency=currency_setting.currency,
+                    to_currency=base_currency,
+                    effective_date__lte=issue_day,
+                ).order_by("-effective_date", "-id").first()
+                if stored_rate is None:
+                    raise ValidationError("لا يوجد سعر صرف مسجل لهذه العملة بتاريخ الفاتورة أو قبله. أضف السعر من إعدادات العملات أولاً.")
+                invoice_rate = stored_rate.rate
             invoice = Invoice(
                 company=company, party=party, currency=currency_setting.currency,
-                kind=kind, issue_date=issue_date, due_date=due_date,
-                exchange_rate=request.POST.get("exchange_rate") or "1",
+                kind=kind, issue_date=issue_day, due_date=due_date,
+                exchange_rate=invoice_rate,
                 notes=request.POST.get("notes", "").strip(),
             )
             invoice.full_clean()
