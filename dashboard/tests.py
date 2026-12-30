@@ -177,3 +177,79 @@ class CompanyCreationWorkflowTests(TestCase):
         self.assertEqual(fiscal_year.periods.count(), 12)
         self.assertEqual(fiscal_year.start_date, date(date.today().year, 1, 1))
         self.assertEqual(fiscal_year.end_date, date(date.today().year, 12, 31))
+
+
+from currencies.models import ExchangeRate
+
+
+class CompanyCurrencyManagementViewTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user(username="currency_owner", password="Strong-test-pass-928!")
+        self.viewer = User.objects.create_user(username="currency_viewer", password="Strong-test-pass-928!")
+        self.company = Company.objects.create(
+            code="CUR-A", name="Currency Company", country="IT",
+            base_currency="EUR", timezone="Europe/Rome",
+        )
+        self.other_company = Company.objects.create(
+            code="CUR-B", name="Other Currency Company", country="BE",
+            base_currency="EUR", timezone="Europe/Brussels",
+        )
+        CompanyMembership.objects.create(company=self.company, user=self.owner, role=CompanyMembership.OWNER)
+        CompanyMembership.objects.create(company=self.company, user=self.viewer, role=CompanyMembership.VIEWER)
+        self.eur = Currency.objects.create(code="EUR", name_ar="يورو")
+        self.usd = Currency.objects.create(code="USD", name_ar="دولار")
+        self.syp = Currency.objects.create(code="SYP", name_ar="ليرة سورية")
+        CompanyCurrency.objects.create(company=self.company, currency=self.eur, is_default=True)
+        CompanyCurrency.objects.create(company=self.company, currency=self.usd)
+        CompanyCurrency.objects.create(company=self.other_company, currency=self.eur, is_default=True)
+
+    def test_owner_can_view_currency_page(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("dashboard:company_currencies", args=[self.company.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "العملات وأسعار الصرف")
+        self.assertContains(response, "EUR")
+        self.assertNotContains(response, "Other Currency Company")
+
+    def test_viewer_cannot_enable_currency(self):
+        self.client.force_login(self.viewer)
+        response = self.client.post(reverse("dashboard:company_currencies", args=[self.company.pk]), {
+            "action": "enable_currency", "currency": self.syp.pk,
+        })
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(CompanyCurrency.objects.filter(company=self.company, currency=self.syp).exists())
+
+    def test_owner_can_enable_currency_and_add_company_scoped_rate(self):
+        self.client.force_login(self.owner)
+        url = reverse("dashboard:company_currencies", args=[self.company.pk])
+        enabled = self.client.post(url, {"action": "enable_currency", "currency": self.syp.pk})
+        self.assertEqual(enabled.status_code, 302)
+        self.assertTrue(CompanyCurrency.objects.filter(company=self.company, currency=self.syp, is_enabled=True).exists())
+        response = self.client.post(url, {
+            "action": "add_rate", "from_currency": self.usd.pk,
+            "to_currency": self.eur.pk, "rate": "0.9200000000",
+            "effective_date": "2026-12-30",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(ExchangeRate.objects.filter(
+            company=self.company, from_currency=self.usd, to_currency=self.eur,
+            effective_date=date(2026, 12, 30), rate=Decimal("0.9200000000"),
+        ).exists())
+        self.assertFalse(ExchangeRate.objects.filter(company=self.other_company).exists())
+
+    def test_duplicate_daily_rate_does_not_overwrite_existing_rate(self):
+        existing = ExchangeRate.objects.create(
+            company=self.company, from_currency=self.usd, to_currency=self.eur,
+            rate="0.9100000000", effective_date=date(2026, 12, 30),
+        )
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse("dashboard:company_currencies", args=[self.company.pk]), {
+            "action": "add_rate", "from_currency": self.usd.pk,
+            "to_currency": self.eur.pk, "rate": "0.9200000000",
+            "effective_date": "2026-12-30",
+        })
+        self.assertEqual(response.status_code, 302)
+        existing.refresh_from_db()
+        self.assertEqual(existing.rate, Decimal("0.9100000000"))
+        self.assertEqual(ExchangeRate.objects.filter(company=self.company).count(), 1)
