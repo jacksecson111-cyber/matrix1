@@ -124,6 +124,23 @@ from currencies.models import Currency, CompanyCurrency
 
 
 class CompanyCreationWorkflowTests(TestCase):
+    def test_invalid_timezone_is_rejected_without_creating_company(self):
+        user = get_user_model().objects.create_user(
+            username="timezone_owner", password="Strong-test-pass-928!",
+        )
+        currency = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+        self.client.force_login(user)
+        response = self.client.post(reverse("dashboard:company_create"), {
+            "code": "BAD-TZ",
+            "name": "Invalid timezone company",
+            "country": "US",
+            "base_currency": currency.code,
+            "timezone": "Mars/Olympus",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Company.objects.filter(code="BAD-TZ").exists())
+        self.assertContains(response, "منطقة زمنية صحيحة")
+
     def test_owner_can_create_an_isolated_company_with_financial_periods(self):
         user = get_user_model().objects.create_user(
             username="first_owner", password="Strong-test-pass-928!",
