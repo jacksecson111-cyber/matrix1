@@ -5,6 +5,7 @@ from django.db.models import Max
 
 from accounting.models import JournalEntry, FiscalYear, AccountingPeriod
 from accounting.services import add_journal_line, post_journal_entry
+from audit.models import AuditLog
 from .models import Invoice, InvoiceAccountingProfile
 
 
@@ -187,7 +188,7 @@ def post_payment_to_journal(payment_id, user):
             if invoice.kind == Invoice.Kind.SALES
             else profile.payable_account_id
         )
-        CashTransaction.objects.create(
+        movement = CashTransaction.objects.create(
             company=invoice.company,
             treasury_account=treasury_account,
             counterpart_account_id=counterpart_account_id,
@@ -202,5 +203,16 @@ def post_payment_to_journal(payment_id, user):
             created_by=user,
             posted_by=user,
             posted_at=timezone.now(),
+        )
+        AuditLog.objects.create(
+            company=invoice.company, user=user, action=AuditLog.Action.POST,
+            entity_type="CashTransaction", object_id=str(movement.pk),
+            object_label=str(movement),
+            changes={
+                "journal_entry": posted.pk, "payment": payment.pk,
+                "amount": str(payment.amount), "direction": direction,
+                "treasury_account": treasury_account.pk,
+            },
+            reason="ترحيل دفعة فاتورة وربطها بحساب الصندوق أو البنك",
         )
     return posted
