@@ -1,0 +1,38 @@
+{% extends "dashboard/base.html" %}
+{% block title %}ميزان المراجعة · {{ company.name }} · FINORA{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>ميزان المراجعة</h1><p class="muted">{{ company.name }} · العملة الأساسية {{ company.base_currency }}</p></div>
+  <div class="actions">
+    <a class="btn secondary" href="{% url 'dashboard:trial_balance_export_excel' company.id %}?from={{ from_date }}&to={{ to_date }}">تصدير Excel</a>
+    <a class="btn secondary" href="{% url 'dashboard:trial_balance_export_word' company.id %}?from={{ from_date }}&to={{ to_date }}">تصدير Word</a>
+  </div>
+</div>
+<div class="card">
+  <form method="get" class="form-grid">
+    <div><label>من تاريخ</label><input type="date" name="from" value="{{ from_date }}"></div>
+    <div><label>حتى تاريخ</label><input type="date" name="to" value="{{ to_date }}" required></div>
+    <div style="align-self:end"><button type="submit">عرض التقرير</button></div>
+  </form>
+</div>
+<div class="grid">
+  <div class="card"><span class="muted">إجمالي الافتتاحي المدين</span><h2>{{ totals.opening_debit }} {{ company.base_currency }}</h2></div>
+  <div class="card"><span class="muted">إجمالي الافتتاحي الدائن</span><h2>{{ totals.opening_credit }} {{ company.base_currency }}</h2></div>
+  <div class="card"><span class="muted">حركة الفترة المدينة</span><h2>{{ totals.period_debit }} {{ company.base_currency }}</h2></div>
+  <div class="card"><span class="muted">حركة الفترة الدائنة</span><h2>{{ totals.period_credit }} {{ company.base_currency }}</h2></div>
+  <div class="card"><span class="muted">الرصيد الختامي المدين</span><h2>{{ totals.closing_debit }} {{ company.base_currency }}</h2></div>
+  <div class="card"><span class="muted">الرصيد الختامي الدائن</span><h2>{{ totals.closing_credit }} {{ company.base_currency }}</h2></div>
+</div>
+<div class="card" style="overflow:auto;margin-top:18px">
+<table>
+<thead><tr><th>رمز الحساب</th><th>اسم الحساب</th><th>افتتاحي مدين</th><th>افتتاحي دائن</th><th>حركة مدينة</th><th>حركة دائنة</th><th>ختامي مدين</th><th>ختامي دائن</th></tr></thead>
+<tbody>
+{% for row in rows %}
+<tr><td>{{ row.account.code }}</td><td>{{ row.account.name }}</td><td>{{ row.opening_debit }}</td><td>{{ row.opening_credit }}</td><td>{{ row.period_debit }}</td><td>{{ row.period_credit }}</td><td>{{ row.closing_debit }}</td><td>{{ row.closing_credit }}</td></tr>
+{% empty %}<tr><td colspan="8">لا توجد قيود مرحلة ضمن النطاق المحدد.</td></tr>{% endfor %}
+<tr><th colspan="2">الإجمالي</th><th>{{ totals.opening_debit }}</th><th>{{ totals.opening_credit }}</th><th>{{ totals.period_debit }}</th><th>{{ totals.period_credit }}</th><th>{{ totals.closing_debit }}</th><th>{{ totals.closing_credit }}</th></tr>
+</tbody>
+</table>
+</div>
+<div class="actions"><a class="btn secondary" href="{% url 'dashboard:company_overview' company.id %}">العودة إلى الشركة</a></div>
+{% endblock %}
