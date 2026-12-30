@@ -28,6 +28,7 @@ class CompanyIsolationViewTests(TestCase):
 from datetime import date
 
 from accounting.models import Account, AccountingPeriod, FiscalYear, JournalEntry
+from accounting.services import add_journal_line, post_journal_entry
 from parties.models import Party
 from audit.models import AuditLog
 
@@ -254,3 +255,45 @@ class CompanyCurrencyManagementViewTests(TestCase):
         existing.refresh_from_db()
         self.assertEqual(existing.rate, Decimal("0.9100000000"))
         self.assertEqual(ExchangeRate.objects.filter(company=self.company).count(), 1)
+
+
+class TrialBalanceReportTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="trial-owner", password="Strong-test-pass-928!")
+        self.company = Company.objects.create(code="TB-01", name="Trial Balance Co", country="IT", base_currency="EUR", timezone="Europe/Rome")
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.OWNER)
+        self.eur = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        CompanyCurrency.objects.create(company=self.company, currency=self.eur, is_enabled=True, is_default=True)
+        self.cash = Account.objects.create(company=self.company, code="1000", name="Cash", account_type="asset")
+        self.revenue = Account.objects.create(company=self.company, code="4000", name="Revenue", account_type="revenue")
+        self.year = FiscalYear.objects.create(company=self.company, code="2026", name="2026", start_date=date(2026,1,1), end_date=date(2026,12,31))
+        self.period = AccountingPeriod.objects.create(fiscal_year=self.year, period_number=1, name="January", start_date=date(2026,1,1), end_date=date(2026,1,31))
+
+    def test_trial_balance_uses_only_posted_company_lines_and_exports(self):
+        entry = JournalEntry.objects.create(company=self.company, fiscal_year=self.year, period=self.period, entry_date=date(2026,1,10), description="Posted test")
+        add_journal_line(entry.pk, self.cash.pk, debit="75")
+        add_journal_line(entry.pk, self.revenue.pk, credit="75")
+        post_journal_entry(entry.pk, self.user)
+        draft = JournalEntry.objects.create(company=self.company, fiscal_year=self.year, period=self.period, entry_date=date(2026,1,11), description="Draft excluded")
+        add_journal_line(draft.pk, self.cash.pk, debit="900")
+        add_journal_line(draft.pk, self.revenue.pk, credit="900")
+        self.client.force_login(self.user)
+        url = reverse("dashboard:trial_balance", args=[self.company.pk])
+        response = self.client.get(url, {"from": "2026-01-01", "to": "2026-12-31"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "75,0000")
+        self.assertNotContains(response, "900,0000")
+        self.assertEqual(response.context["totals"]["period_debit"], Decimal("75.0000"))
+        self.assertEqual(response.context["totals"]["period_credit"], Decimal("75.0000"))
+        excel = self.client.get(reverse("dashboard:trial_balance_export_excel", args=[self.company.pk]), {"to": "2026-12-31"})
+        word = self.client.get(reverse("dashboard:trial_balance_export_word", args=[self.company.pk]), {"to": "2026-12-31"})
+        self.assertEqual(excel.status_code, 200)
+        self.assertIn("spreadsheetml", excel["Content-Type"])
+        self.assertEqual(word.status_code, 200)
+        self.assertIn("wordprocessingml", word["Content-Type"])
+
+    def test_non_member_cannot_open_trial_balance(self):
+        outsider = get_user_model().objects.create_user(username="trial-outsider", password="Strong-test-pass-928!")
+        self.client.force_login(outsider)
+        response = self.client.get(reverse("dashboard:trial_balance", args=[self.company.pk]))
+        self.assertEqual(response.status_code, 404)
