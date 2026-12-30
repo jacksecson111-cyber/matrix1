@@ -228,7 +228,7 @@ class InvoicePrintAccessTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "عميل الطباعة")
         self.assertContains(response, "خدمة محاسبية")
-        self.assertContains(response, "50.0000")
+        self.assertContains(response, "50,0000 EUR")
         self.assertContains(response, "window.print()")
 
     def test_member_cannot_print_an_invoice_from_another_company(self):
