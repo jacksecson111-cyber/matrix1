@@ -8,7 +8,7 @@
 <div class="card"><p class="muted">الرصيد المحسوب من سطور الكشف</p><h2>{{ differences.calculated_closing_balance }} {{ statement.currency.code }}</h2></div>
 <div class="card"><p class="muted">فرق الإقفال</p><h2>{{ differences.closing_balance_difference }} {{ statement.currency.code }}</h2></div>
 </div>
-<div class="card" style="margin-top:18px"><h2>ملخص المطابقة</h2><p>سطور الكشف غير المطابقة: <b>{{ differences.unmatched_statement_lines }}</b> · حركات القبض والصرف غير المطابقة: <b>{{ differences.unmatched_cash_transactions }}</b> · التحويلات غير المطابقة: <b>{{ differences.unmatched_transfers }}</b></p>
+<div class="card" style="margin-top:18px"><h2>ملخص المطابقة</h2><p>سطور الكشف غير المطابقة: <b>{{ differences.unmatched_statement_lines }}</b> · السطور المستبعدة بمبرر: <b>{{ differences.ignored_statement_lines }}</b> · حركات القبض والصرف غير المطابقة: <b>{{ differences.unmatched_cash_transactions }}</b> · التحويلات غير المطابقة: <b>{{ differences.unmatched_transfers }}</b></p>
 {% if statement.status == "draft" and can_edit %}<form method="post" action="{% url 'treasury:statement_complete' company.id statement.id %}">{% csrf_token %}<button type="submit">إكمال المطابقة وقفل الكشف</button></form>{% elif statement.status == "reconciled" %}<span class="pill">مطابقة مكتملة ومقفلة</span>{% endif %}</div>
 {% for group in candidate_groups %}
 <div class="card" style="margin-top:16px"><h2>{{ group.line.line_date }} · {{ group.line.description|default:"سطر كشف" }} · {{ group.line.amount }} {{ statement.currency.code }}</h2><p class="muted">المرجع: {{ group.line.external_reference|default:"—" }} · الحالة: {{ group.line.get_status_display }}</p>
