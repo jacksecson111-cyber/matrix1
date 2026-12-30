@@ -223,7 +223,7 @@ class InvoiceJournalPostingTests(TestCase):
         response = self.client.get(f"/companies/{self.company.pk}/sales/parties/{self.party.pk}/statement/")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Customer")
-        self.assertContains(response, "60.0000")
+        self.assertContains(response, "60,0000")
         foreign_party = Party.objects.create(company=Company.objects.create(code="POST-B", name="Other", country="IT", base_currency="EUR", timezone="Europe/Rome"), code="C-FOREIGN", name="Foreign Party", kind=Party.Kind.CUSTOMER)
         foreign_response = self.client.get(f"/companies/{self.company.pk}/sales/parties/{foreign_party.pk}/statement/")
         self.assertEqual(foreign_response.status_code, 404)
