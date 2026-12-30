@@ -5,16 +5,23 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Max
-from django.http import Http404, HttpResponseForbidden
+from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from core.models import Company, CompanyMembership
 from currencies.models import CompanyCurrency, Currency, ExchangeRate
 from parties.models import Party
 from accounting.models import Account
 from audit.models import AuditLog
-from .models import InvoiceAccountingProfile
+from .models import InvoiceAccountingProfile, DraftNote
 from .models import Invoice, InvoiceLine, Payment
 from .services import post_invoice_to_journal, post_payment_to_journal
+from openpyxl import Workbook
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from io import BytesIO
 
 EDITOR_ROLES = {CompanyMembership.OWNER, CompanyMembership.ADMIN, CompanyMembership.ACCOUNTANT}
 
@@ -267,4 +274,189 @@ def invoice_accounting_settings(request, company_id):
     ]
     return render(request, "sales/accounting_settings.html", {
         "company": company, "profile": profile, "account_fields": account_fields,
+    })
+
+
+def _company_invoices(company, kind=""):
+    rows = Invoice.objects.filter(company=company).select_related("party", "currency").prefetch_related("payments")
+    if kind in (Invoice.Kind.SALES, Invoice.Kind.PURCHASE):
+        rows = rows.filter(kind=kind)
+    return rows.order_by("-issue_date", "-id")
+
+
+@login_required
+def invoice_export_excel(request, company_id):
+    company, _can_edit = _scope(request, company_id)
+    rows = _company_invoices(company, request.GET.get("kind", ""))
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "الفواتير"
+    sheet.sheet_view.rightToLeft = True
+    sheet.append(["رقم الفاتورة", "النوع", "الحالة", "الطرف", "التاريخ", "الاستحقاق", "العملة", "الإجمالي", "المدفوع", "المتبقي"])
+    for invoice in rows:
+        sheet.append([
+            invoice.number or f"مسودة #{invoice.pk}", invoice.get_kind_display(),
+            invoice.get_status_display(), invoice.party.name, invoice.issue_date,
+            invoice.due_date, invoice.currency.code, float(invoice.grand_total),
+            float(invoice.paid_total), float(invoice.balance_due),
+        ])
+    sheet.freeze_panes = "A2"
+    sheet.auto_filter.ref = sheet.dimensions
+    widths = [18, 16, 14, 28, 16, 16, 12, 18, 18, 18]
+    for index, width in enumerate(widths, start=1):
+        sheet.column_dimensions[chr(64 + index)].width = width
+    output = BytesIO()
+    workbook.save(output)
+    response = HttpResponse(
+        output.getvalue(),
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response["Content-Disposition"] = f'attachment; filename="FINORA-invoices-{company.code}.xlsx"'
+    return response
+
+
+def _rtl_paragraph(paragraph):
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    paragraph._p.get_or_add_pPr().append(OxmlElement("w:bidi"))
+
+
+@login_required
+def invoice_export_word(request, company_id):
+    company, _can_edit = _scope(request, company_id)
+    rows = _company_invoices(company, request.GET.get("kind", ""))
+    document = Document()
+    heading = document.add_heading(f"تقرير الفواتير — {company.name}", level=0)
+    _rtl_paragraph(heading)
+    paragraph = document.add_paragraph(f"تاريخ التصدير: {date.today().isoformat()}")
+    _rtl_paragraph(paragraph)
+    table = document.add_table(rows=1, cols=8)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.style = "Table Grid"
+    headers = ["الرقم", "النوع", "الحالة", "الطرف", "التاريخ", "العملة", "الإجمالي", "المتبقي"]
+    for cell, label in zip(table.rows[0].cells, headers):
+        cell.text = label
+        for p in cell.paragraphs:
+            _rtl_paragraph(p)
+    for invoice in rows:
+        values = [
+            str(invoice.number or f"مسودة #{invoice.pk}"), invoice.get_kind_display(),
+            invoice.get_status_display(), invoice.party.name, invoice.issue_date.isoformat(),
+            invoice.currency.code, str(invoice.grand_total), str(invoice.balance_due),
+        ]
+        cells = table.add_row().cells
+        for cell, value in zip(cells, values):
+            cell.text = value
+            for p in cell.paragraphs:
+                _rtl_paragraph(p)
+    output = BytesIO()
+    document.save(output)
+    response = HttpResponse(
+        output.getvalue(),
+        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    response["Content-Disposition"] = f'attachment; filename="FINORA-invoices-{company.code}.docx"'
+    return response
+
+
+@login_required
+def invoice_export_single_word(request, company_id, invoice_id):
+    company, _can_edit = _scope(request, company_id)
+    invoice = get_object_or_404(
+        Invoice.objects.select_related("party", "currency", "company").prefetch_related("lines", "payments"),
+        pk=invoice_id, company=company,
+    )
+    document = Document()
+    title = document.add_heading(f"{invoice.get_kind_display()} — {invoice.number or 'مسودة'}", level=0)
+    _rtl_paragraph(title)
+    for value in [
+        f"الشركة: {company.name}", f"الطرف: {invoice.party.name}",
+        f"التاريخ: {invoice.issue_date.isoformat()}",
+        f"تاريخ الاستحقاق: {invoice.due_date.isoformat() if invoice.due_date else '—'}",
+        f"الحالة: {invoice.get_status_display()}",
+        f"العملة: {invoice.currency.code} | سعر الصرف: {invoice.exchange_rate}",
+    ]:
+        p = document.add_paragraph(value)
+        _rtl_paragraph(p)
+    table = document.add_table(rows=1, cols=6)
+    table.style = "Table Grid"
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    headers = ["الوصف", "الكمية", "سعر الوحدة", "الخصم", "الضريبة", "الإجمالي"]
+    for cell, label in zip(table.rows[0].cells, headers):
+        cell.text = label
+        for p in cell.paragraphs:
+            _rtl_paragraph(p)
+    for line in invoice.lines.all().order_by("pk"):
+        values = [line.description, str(line.quantity), str(line.unit_price), str(line.discount_amount), str(line.tax_amount), str(line.line_total)]
+        for cell, value in zip(table.add_row().cells, values):
+            cell.text = value
+            for p in cell.paragraphs:
+                _rtl_paragraph(p)
+    for label, amount in [
+        ("الإجمالي النهائي", invoice.grand_total),
+        ("المدفوع", invoice.paid_total),
+        ("الرصيد المتبقي", invoice.balance_due),
+    ]:
+        p = document.add_paragraph(f"{label}: {amount} {invoice.currency.code}")
+        _rtl_paragraph(p)
+    if invoice.notes:
+        p = document.add_paragraph(f"ملاحظات: {invoice.notes}")
+        _rtl_paragraph(p)
+    output = BytesIO()
+    document.save(output)
+    response = HttpResponse(
+        output.getvalue(),
+        content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    response["Content-Disposition"] = f'attachment; filename="FINORA-invoice-{invoice.pk}.docx"'
+    return response
+
+
+@login_required
+def draft_notes(request, company_id):
+    company, can_edit = _scope(request, company_id)
+    if not can_edit:
+        return HttpResponseForbidden("صلاحية العرض فقط.")
+    if request.method == "POST":
+        title = request.POST.get("title", "").strip()
+        content = request.POST.get("content", "").strip()
+        try:
+            note = DraftNote(company=company, author=request.user, title=title, content=content)
+            note.save()
+            messages.success(request, "تم حفظ الملاحظة كمسودة. لن تصبح نهائية إلا عند اعتمادها صراحةً.")
+            return redirect("sales:draft_note_detail", company_id=company.pk, note_id=note.pk)
+        except ValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
+    notes = DraftNote.objects.filter(company=company).select_related("author")
+    return render(request, "sales/draft_notes.html", {"company": company, "notes": notes})
+
+
+@login_required
+def draft_note_detail(request, company_id, note_id):
+    company, can_edit = _scope(request, company_id)
+    if not can_edit:
+        return HttpResponseForbidden("صلاحية العرض فقط.")
+    note = get_object_or_404(DraftNote.objects.select_related("author"), pk=note_id, company=company)
+    if request.method == "POST":
+        if note.status != DraftNote.Status.DRAFT:
+            return HttpResponseForbidden("الملاحظة النهائية غير قابلة للتعديل.")
+        if request.POST.get("action") == "finalize":
+            with transaction.atomic():
+                locked = DraftNote.objects.select_for_update().get(pk=note.pk, company=company)
+                if locked.status == DraftNote.Status.DRAFT:
+                    locked.status = DraftNote.Status.FINALIZED
+                    from django.utils import timezone
+                    locked.finalized_at = timezone.now()
+                    locked.save()
+            messages.success(request, "تم اعتماد الملاحظة وأصبحت للقراءة فقط.")
+        else:
+            note.title = request.POST.get("title", "").strip()
+            note.content = request.POST.get("content", "").strip()
+            try:
+                note.save()
+                messages.success(request, "تم حفظ مسودة الملاحظة.")
+            except ValidationError as exc:
+                messages.error(request, " ".join(exc.messages))
+        return redirect("sales:draft_note_detail", company_id=company.pk, note_id=note.pk)
+    return render(request, "sales/draft_note_detail.html", {
+        "company": company, "note": note, "is_draft": note.status == DraftNote.Status.DRAFT,
     })
