@@ -141,6 +141,34 @@ class InvoiceJournalPostingTests(TestCase):
         warehouse = Warehouse.objects.create(company=self.company, code="WH-1", name="Main warehouse")
         return inventory_account, cogs_account, item, warehouse
 
+    def test_purchase_tax_recoverability_controls_stock_cost_and_input_tax(self):
+        inventory_account, _cogs, item, warehouse = self._stock_setup()
+        supplier = Party.objects.create(company=self.company, code="SUP-TAX", name="Tax supplier", kind=Party.Kind.SUPPLIER)
+        invoice = Invoice.objects.create(company=self.company, party=supplier, currency=self.eur, kind=Invoice.Kind.PURCHASE, issue_date=date(2026, 1, 5))
+        InvoiceLine.objects.create(
+            invoice=invoice, description="Nonrecoverable stock VAT",
+            item=item, warehouse=warehouse, quantity=1, unit_price=Decimal("100"),
+            tax_rate=Decimal("10"), tax_recoverable=False,
+        )
+        InvoiceLine.objects.create(
+            invoice=invoice, description="Recoverable service VAT",
+            quantity=1, unit_price=Decimal("50"),
+            tax_rate=Decimal("10"), tax_recoverable=True,
+        )
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        entry = post_invoice_to_journal(invoice.pk, self.user)
+        balance = StockBalance.objects.get(company=self.company, item=item, warehouse=warehouse)
+        self.assertEqual(balance.inventory_value, Decimal("110.0000"))
+        self.assertEqual(entry.lines.get(account=inventory_account).base_debit, Decimal("110.0000"))
+        self.assertEqual(entry.lines.get(account=self.expense).base_debit, Decimal("50.0000"))
+        self.assertEqual(entry.lines.get(account=self.input_tax).base_debit, Decimal("5.0000"))
+        self.assertEqual(entry.lines.get(account=self.ap).base_credit, Decimal("165.0000"))
+        debits = sum((line.base_debit for line in entry.lines.all()), Decimal("0"))
+        credits = sum((line.base_credit for line in entry.lines.all()), Decimal("0"))
+        self.assertEqual(debits, credits)
+
     def test_purchase_invoice_receives_stock_and_debits_inventory(self):
         inventory_account, _cogs, item, warehouse = self._stock_setup()
         supplier = Party.objects.create(company=self.company, code="SUP-STK", name="Stock supplier", kind=Party.Kind.SUPPLIER)
