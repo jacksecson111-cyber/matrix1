@@ -708,3 +708,130 @@ def income_statement_export(request, company_id, file_type):
         response["Content-Disposition"] = f'attachment; filename="FINORA-income-statement-{company.pk}.docx"'
         return response
     return HttpResponse("نوع التصدير غير مدعوم.", status=400)
+
+
+def _balance_sheet_data(company, end_date):
+    grouped = JournalLine.objects.filter(
+        entry__company=company,
+        entry__status=JournalEntry.Status.POSTED,
+        entry__entry_date__lte=end_date,
+    ).values(
+        "account_id", "account__code", "account__name", "account__account_type"
+    ).annotate(debit=Sum("base_debit"), credit=Sum("base_credit")).order_by("account__code")
+    assets, liabilities, equity = [], [], []
+    total_assets = Decimal("0")
+    total_liabilities = Decimal("0")
+    total_equity = Decimal("0")
+    total_revenue = Decimal("0")
+    total_expenses = Decimal("0")
+    for item in grouped:
+        debit = item["debit"] or Decimal("0")
+        credit = item["credit"] or Decimal("0")
+        kind = item["account__account_type"]
+        if kind == "asset":
+            amount = debit - credit
+            if amount:
+                assets.append({"code": item["account__code"], "name": item["account__name"], "amount": amount})
+                total_assets += amount
+        elif kind == "liability":
+            amount = credit - debit
+            if amount:
+                liabilities.append({"code": item["account__code"], "name": item["account__name"], "amount": amount})
+                total_liabilities += amount
+        elif kind == "equity":
+            amount = credit - debit
+            if amount:
+                equity.append({"code": item["account__code"], "name": item["account__name"], "amount": amount})
+                total_equity += amount
+        elif kind == "revenue":
+            total_revenue += credit - debit
+        elif kind == "expense":
+            total_expenses += debit - credit
+    net_profit = total_revenue - total_expenses
+    return assets, liabilities, equity, total_assets, total_liabilities, total_equity, net_profit
+
+
+@login_required
+def balance_sheet(request, company_id):
+    company, membership = _company_access(request, company_id)
+    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_date = parse_date(end_raw)
+    if not end_date:
+        return HttpResponse("تاريخ التقرير غير صالح.", status=400)
+    data = _balance_sheet_data(company, end_date)
+    assets, liabilities, equity, total_assets, total_liabilities, total_equity, net_profit = data
+    return render(request, "dashboard/balance_sheet.html", {
+        "company": company, "assets": assets, "liabilities": liabilities,
+        "equity": equity, "total_assets": total_assets,
+        "total_liabilities": total_liabilities, "total_equity": total_equity,
+        "net_profit": net_profit, "total_liabilities_equity": total_liabilities + total_equity + net_profit,
+        "to_date": end_raw,
+    })
+
+
+@login_required
+def balance_sheet_export(request, company_id, file_type):
+    company, membership = _company_access(request, company_id)
+    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_date = parse_date(end_raw)
+    if not end_date:
+        return HttpResponse("تاريخ التقرير غير صالح.", status=400)
+    assets, liabilities, equity, total_assets, total_liabilities, total_equity, net_profit = _balance_sheet_data(company, end_date)
+    if file_type == "excel":
+        from openpyxl import Workbook
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "الميزانية"
+        sheet.sheet_view.rightToLeft = True
+        sheet.append(["FINORA — الميزانية العمومية"])
+        sheet.append(["الشركة", company.name])
+        sheet.append(["كما في", end_raw])
+        for title, rows, total in [
+            ("الأصول", assets, total_assets),
+            ("الخصوم", liabilities, total_liabilities),
+            ("حقوق الملكية", equity, total_equity),
+        ]:
+            sheet.append([title])
+            sheet.append(["رمز الحساب", "الحساب", "الرصيد"])
+            for row in rows:
+                sheet.append([row["code"], row["name"], row["amount"]])
+            sheet.append(["", f"إجمالي {title}", total])
+        sheet.append(["", "صافي الربح / (الخسارة) المتراكم", net_profit])
+        sheet.append(["", "إجمالي الخصوم وحقوق الملكية مع النتيجة", total_liabilities + total_equity + net_profit])
+        sheet.append(["", "إجمالي الأصول", total_assets])
+        for col, width in {"A":18,"B":38,"C":24}.items():
+            sheet.column_dimensions[col].width = width
+        output = BytesIO()
+        workbook.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-balance-sheet-{company.pk}.xlsx"'
+        return response
+    if file_type == "word":
+        from docx import Document
+        document = Document()
+        document.add_heading("FINORA — الميزانية العمومية", 0)
+        document.add_paragraph(f"الشركة: {company.name}")
+        document.add_paragraph(f"كما في: {end_raw}")
+        for title, rows, total in [
+            ("الأصول", assets, total_assets),
+            ("الخصوم", liabilities, total_liabilities),
+            ("حقوق الملكية", equity, total_equity),
+        ]:
+            document.add_heading(title, level=1)
+            table = document.add_table(rows=1, cols=3)
+            for cell, label in zip(table.rows[0].cells, ["رمز الحساب", "الحساب", "الرصيد"]):
+                cell.text = label
+            for row in rows:
+                cells = table.add_row().cells
+                for cell, value in zip(cells, [row["code"], row["name"], str(row["amount"])]):
+                    cell.text = value
+            document.add_paragraph(f"إجمالي {title}: {total} {company.base_currency}")
+        document.add_paragraph(f"صافي الربح / (الخسارة) المتراكم: {net_profit} {company.base_currency}")
+        document.add_heading(f"إجمالي الخصوم وحقوق الملكية: {total_liabilities + total_equity + net_profit} {company.base_currency}", level=1)
+        document.add_heading(f"إجمالي الأصول: {total_assets} {company.base_currency}", level=1)
+        output = BytesIO()
+        document.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-balance-sheet-{company.pk}.docx"'
+        return response
+    return HttpResponse("نوع التصدير غير مدعوم.", status=400)
