@@ -1,0 +1,123 @@
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models import Q
+from core.models import Company, Branch
+from accounting.models import Account, JournalEntry
+from currencies.models import Currency, CompanyCurrency
+from parties.models import Party
+
+
+class TreasuryAccount(models.Model):
+    class Kind(models.TextChoices):
+        CASH = "cash", "صندوق"
+        BANK = "bank", "حساب بنكي"
+
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="treasury_accounts")
+    name = models.CharField(max_length=150)
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    gl_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="treasury_accounts")
+    currency = models.ForeignKey(Currency, on_delete=models.PROTECT, related_name="treasury_accounts")
+    branch = models.ForeignKey(Branch, on_delete=models.PROTECT, null=True, blank=True, related_name="treasury_accounts")
+    bank_name = models.CharField(max_length=150, blank=True)
+    account_reference = models.CharField(max_length=80, blank=True, help_text="مرجع مختصر غير حساس للحساب البنكي")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["company_id", "kind", "name"]
+        constraints = [models.UniqueConstraint(fields=["company", "name"], name="unique_treasury_account_name_per_company")]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.company_id and self.gl_account_id:
+            if self.gl_account.company_id != self.company_id:
+                errors["gl_account"] = "الحساب المحاسبي يجب أن يتبع الشركة نفسها."
+            elif self.gl_account.account_type != "asset" or self.gl_account.is_group or not self.gl_account.allow_entries or not self.gl_account.is_active:
+                errors["gl_account"] = "اربط الصندوق أو البنك بحساب أصول نشط يقبل القيود."
+        if self.company_id and self.currency_id:
+            if self.currency.code != self.company.base_currency and not CompanyCurrency.objects.filter(company_id=self.company_id, currency_id=self.currency_id, is_enabled=True).exists():
+                errors["currency"] = "العملة غير مفعلة لهذه الشركة."
+        if self.company_id and self.branch_id and self.branch.company_id != self.company_id:
+            errors["branch"] = "الفرع يجب أن يتبع الشركة نفسها."
+        if self.kind == self.Kind.CASH and (self.bank_name or self.account_reference):
+            errors["bank_name"] = "بيانات البنك لا تُستخدم لحسابات الصندوق."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.name} ({self.currency.code})"
+
+
+class CashTransaction(models.Model):
+    class Direction(models.TextChoices):
+        RECEIPT = "receipt", "قبض"
+        PAYMENT = "payment", "صرف"
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "مسودة"
+        POSTED = "posted", "مرحّلة"
+
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="cash_transactions")
+    treasury_account = models.ForeignKey(TreasuryAccount, on_delete=models.PROTECT, related_name="transactions")
+    counterpart_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="treasury_counterpart_transactions")
+    party = models.ForeignKey(Party, on_delete=models.PROTECT, null=True, blank=True, related_name="treasury_transactions")
+    transaction_date = models.DateField()
+    direction = models.CharField(max_length=10, choices=Direction.choices)
+    amount = models.DecimalField(max_digits=24, decimal_places=4)
+    reference = models.CharField(max_length=100, blank=True)
+    description = models.CharField(max_length=255)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, null=True, blank=True, related_name="treasury_transaction")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_treasury_transactions")
+    posted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="posted_treasury_transactions")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-transaction_date", "-id"]
+        constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="treasury_transaction_amount_positive")]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.treasury_account_id and self.company_id and self.treasury_account.company_id != self.company_id:
+            errors["treasury_account"] = "حساب الخزينة لا يتبع الشركة المحددة."
+        if self.counterpart_account_id and self.company_id:
+            if self.counterpart_account.company_id != self.company_id:
+                errors["counterpart_account"] = "الحساب المقابل يجب أن يتبع الشركة نفسها."
+            elif self.counterpart_account.is_group or not self.counterpart_account.allow_entries or not self.counterpart_account.is_active:
+                errors["counterpart_account"] = "الحساب المقابل غير متاح للقيود."
+            elif self.treasury_account_id and self.counterpart_account_id == self.treasury_account.gl_account_id:
+                errors["counterpart_account"] = "يجب أن يختلف الحساب المقابل عن حساب الصندوق أو البنك."
+        if self.party_id and self.company_id and self.party.company_id != self.company_id:
+            errors["party"] = "الطرف يجب أن يتبع الشركة نفسها."
+        if self.amount is not None and self.amount <= 0:
+            errors["amount"] = "يجب أن يكون المبلغ أكبر من صفر."
+        if self.treasury_account_id and self.transaction_date and self.treasury_account.currency_id:
+            if self.treasury_account.currency.code != self.company.base_currency:
+                if not CompanyCurrency.objects.filter(company_id=self.company_id, currency_id=self.treasury_account.currency_id, is_enabled=True).exists():
+                    errors["treasury_account"] = "عملة حساب الخزينة غير مفعلة."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.pk and type(self).objects.filter(pk=self.pk, status=self.Status.POSTED).exists():
+            raise ValidationError("الحركة المرحلة غير قابلة للتعديل.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if self.status == self.Status.POSTED:
+            raise ValidationError("لا يمكن حذف حركة خزينة مرحلة.")
+        return super().delete(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.get_direction_display()} {self.amount} {self.treasury_account.currency.code}"
