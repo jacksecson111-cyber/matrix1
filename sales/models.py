@@ -1,7 +1,7 @@
 from decimal import Decimal, ROUND_HALF_UP
 from django.db.models import Sum
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q, F
 from django.conf import settings
 from core.models import Company
@@ -132,9 +132,13 @@ class InvoiceLine(models.Model):
         self.invoice.recalculate_totals()
 
     def delete(self, *args, **kwargs):
-        if Invoice.objects.filter(pk=self.invoice_id).exclude(status=Invoice.Status.DRAFT).exists():
+        invoice = self.invoice
+        if invoice.status != Invoice.Status.DRAFT:
             raise ValidationError("لا يمكن حذف تفاصيل فاتورة غير مسودة.")
-        return super().delete(*args, **kwargs)
+        with transaction.atomic():
+            result = super().delete(*args, **kwargs)
+            invoice.recalculate_totals()
+        return result
 
 
 class Payment(models.Model):
@@ -164,8 +168,13 @@ class Payment(models.Model):
     def save(self, *args, **kwargs):
         if self.pk and type(self).objects.filter(pk=self.pk).exists():
             raise ValidationError("سجل الدفعة غير قابل للتعديل؛ سجّل حركة تصحيحية بدلاً من تغييره.")
-        self.full_clean()
-        return super().save(*args, **kwargs)
+        if not self.invoice_id:
+            raise ValidationError({"invoice": "الفاتورة مطلوبة."})
+        with transaction.atomic():
+            locked_invoice = Invoice.objects.select_for_update().get(pk=self.invoice_id)
+            self.invoice = locked_invoice
+            self.full_clean()
+            return super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
         raise ValidationError("لا يمكن حذف دفعة مسجلة.")
