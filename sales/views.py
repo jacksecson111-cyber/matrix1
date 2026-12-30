@@ -16,6 +16,7 @@ from .models import InvoiceAccountingProfile, DraftNote
 from .models import Invoice, InvoiceLine, Payment
 from .services import post_invoice_to_journal, post_payment_to_journal
 from treasury.models import TreasuryAccount
+from inventory.models import Item, Warehouse
 from openpyxl import Workbook
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -109,6 +110,8 @@ def invoice_detail(request, company_id, invoice_id):
         pk=invoice_id, company=company,
     )
     editable = can_edit and invoice.status == Invoice.Status.DRAFT
+    stock_items = Item.objects.filter(company=company, kind=Item.Kind.PRODUCT, track_stock=True, is_active=True).order_by("code")
+    active_warehouses = Warehouse.objects.filter(company=company, is_active=True).order_by("code")
     if request.method == "POST":
         action = request.POST.get("action")
         try:
@@ -122,7 +125,13 @@ def invoice_detail(request, company_id, invoice_id):
                     unit_price=Decimal(request.POST.get("unit_price", "")),
                     discount_amount=Decimal(request.POST.get("discount_amount") or "0"),
                     tax_rate=Decimal(request.POST.get("tax_rate") or "0"),
+                    item=stock_items.filter(pk=request.POST.get("item")).first() if request.POST.get("item") else None,
+                    warehouse=active_warehouses.filter(pk=request.POST.get("warehouse")).first() if request.POST.get("warehouse") else None,
                 )
+                if request.POST.get("item") and line.item is None:
+                    raise ValidationError("الصنف المخزني غير صالح لهذه الشركة.")
+                if request.POST.get("warehouse") and line.warehouse is None:
+                    raise ValidationError("المستودع غير صالح لهذه الشركة.")
                 line.full_clean()
                 line.save()
                 messages.success(request, "تمت إضافة بند الفاتورة واحتساب قيمته.")
@@ -183,6 +192,8 @@ def invoice_detail(request, company_id, invoice_id):
         "payments": invoice.payments.all(), "editable": editable, "can_edit": can_edit,
         "can_pay": can_edit and invoice.status == Invoice.Status.ISSUED and invoice.balance_due > 0,
         "today": date.today().isoformat(),
+        "stock_items": stock_items,
+        "warehouses": active_warehouses,
         "treasury_accounts": TreasuryAccount.objects.filter(
             company=company, currency=invoice.currency, is_active=True
         ).select_related("currency").order_by("kind", "name"),
@@ -216,6 +227,8 @@ def invoice_accounting_settings(request, company_id):
         "output_tax_account": "liability",
         "input_tax_account": "asset",
         "cash_account": "asset",
+        "inventory_account": "asset",
+        "cost_of_goods_sold_account": "expense",
     }
     accounts = {
         field: Account.objects.filter(
@@ -230,7 +243,7 @@ def invoice_accounting_settings(request, company_id):
             values = {}
             for field in expected:
                 raw = request.POST.get(field, "").strip()
-                if not raw and field in {"output_tax_account", "input_tax_account", "cash_account"}:
+                if not raw and field in {"output_tax_account", "input_tax_account", "cash_account", "inventory_account", "cost_of_goods_sold_account"}:
                     values[field] = None
                     continue
                 account = accounts[field].filter(pk=raw).first()
@@ -277,11 +290,13 @@ def invoice_accounting_settings(request, company_id):
         "output_tax_account": "حساب ضريبة المخرجات (اختياري)",
         "input_tax_account": "حساب ضريبة المدخلات (اختياري)",
         "cash_account": "حساب الصندوق (مطلوب عند تفعيل ترحيل الدفعات)",
+        "inventory_account": "حساب المخزون (مطلوب لفواتير الأصناف المخزنية)",
+        "cost_of_goods_sold_account": "حساب تكلفة البضاعة المباعة (مطلوب لفواتير الأصناف المخزنية)",
     }
     account_fields = [
         {"name": field, "label": labels[field], "options": accounts[field],
          "selected_id": getattr(profile, f"{field}_id", None) if profile else None,
-         "required": field not in {"output_tax_account", "input_tax_account", "cash_account"}}
+         "required": field not in {"output_tax_account", "input_tax_account", "cash_account", "inventory_account", "cost_of_goods_sold_account"}}
         for field in expected
     ]
     return render(request, "sales/accounting_settings.html", {
