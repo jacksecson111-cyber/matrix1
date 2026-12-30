@@ -10,7 +10,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from core.models import Company, CompanyMembership
 from currencies.models import CompanyCurrency, Currency, ExchangeRate
 from parties.models import Party
-from accounting.models import Account
+from accounting.models import Account, JournalEntry
 from audit.models import AuditLog
 from .models import InvoiceAccountingProfile, DraftNote
 from .models import Invoice, InvoiceLine, Payment
@@ -701,3 +701,134 @@ def party_statement_export_word(request, company_id, party_id):
     response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
     response["Content-Disposition"] = f'attachment; filename="FINORA-party-{party.pk}-statement.docx"'
     return response
+
+
+def _receivables_payables_aging(company, as_of_date):
+    """Return open, posted invoice balances in currency-separated ageing buckets."""
+    invoices = Invoice.objects.filter(
+        company=company, status=Invoice.Status.ISSUED,
+    ).select_related("party", "currency").prefetch_related("payments").order_by("party__name", "due_date", "issue_date")
+    rows = []
+    summary = {}
+    bucket_names = ("current", "days_1_30", "days_31_60", "days_61_90", "over_90")
+    for invoice in invoices:
+        invoice_ref = f"FINORA-INVOICE-{invoice.pk}"
+        if not JournalEntry.objects.filter(
+            company=company, reference=invoice_ref, status=JournalEntry.Status.POSTED,
+        ).exists():
+            continue
+        posted_paid = Decimal("0")
+        for payment in invoice.payments.all():
+            payment_ref = f"FINORA-PAYMENT-{payment.pk}"
+            if JournalEntry.objects.filter(
+                company=company, reference=payment_ref, status=JournalEntry.Status.POSTED,
+            ).exists():
+                posted_paid += payment.amount
+        balance = invoice.grand_total - posted_paid
+        if balance <= 0:
+            continue
+        due = invoice.due_date or invoice.issue_date
+        days_overdue = max((as_of_date - due).days, 0)
+        if days_overdue == 0:
+            bucket = "current"
+        elif days_overdue <= 30:
+            bucket = "days_1_30"
+        elif days_overdue <= 60:
+            bucket = "days_31_60"
+        elif days_overdue <= 90:
+            bucket = "days_61_90"
+        else:
+            bucket = "over_90"
+        kind = invoice.kind
+        currency = invoice.currency.code
+        key = (kind, currency)
+        aggregate = summary.setdefault(key, {
+            "kind": kind, "kind_label": invoice.get_kind_display(), "currency": currency,
+            "count": 0, "total": Decimal("0"),
+            **{name: Decimal("0") for name in bucket_names},
+        })
+        aggregate["count"] += 1
+        aggregate["total"] += balance
+        aggregate[bucket] += balance
+        rows.append({
+            "invoice": invoice, "party": invoice.party, "kind": kind,
+            "kind_label": invoice.get_kind_display(), "currency": currency,
+            "balance": balance, "due_date": due, "days_overdue": days_overdue,
+            "bucket": bucket,
+        })
+    rows.sort(key=lambda row: (-row["days_overdue"], row["party"].name, row["invoice"].issue_date))
+    return rows, sorted(summary.values(), key=lambda row: (row["kind"], row["currency"]))
+
+
+@login_required
+def receivables_payables_aging(request, company_id):
+    company, _can_edit = _scope(request, company_id)
+    as_of_raw = request.GET.get("as_of", "").strip()
+    try:
+        as_of_date = date.fromisoformat(as_of_raw) if as_of_raw else date.today()
+    except ValueError:
+        messages.error(request, "تاريخ التقرير غير صالح.")
+        return redirect("sales:receivables_payables_aging", company_id=company.pk)
+    rows, summary = _receivables_payables_aging(company, as_of_date)
+    return render(request, "sales/aging_report.html", {
+        "company": company, "rows": rows, "summary": summary,
+        "as_of_date": as_of_date.isoformat(),
+    })
+
+
+@login_required
+def receivables_payables_aging_export(request, company_id, file_type):
+    company, _can_edit = _scope(request, company_id)
+    try:
+        as_of_date = date.fromisoformat(request.GET.get("as_of", "").strip()) if request.GET.get("as_of") else date.today()
+    except ValueError:
+        return HttpResponse("تاريخ التقرير غير صالح.", status=400)
+    rows, summary = _receivables_payables_aging(company, as_of_date)
+    if file_type == "excel":
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "أعمار الذمم"
+        sheet.sheet_view.rightToLeft = True
+        sheet.append(["FINORA — أعمار الذمم المدينة والدائنة"])
+        sheet.append(["الشركة", company.name])
+        sheet.append(["حتى تاريخ", as_of_date.isoformat()])
+        sheet.append([])
+        sheet.append(["النوع", "العملة", "عدد الفواتير", "غير متأخر", "1–30", "31–60", "61–90", "أكثر من 90", "الإجمالي"])
+        for item in summary:
+            sheet.append([item["kind_label"], item["currency"], item["count"], item["current"], item["days_1_30"], item["days_31_60"], item["days_61_90"], item["over_90"], item["total"]])
+        sheet.append([])
+        sheet.append(["النوع", "رقم الفاتورة", "الطرف", "تاريخ الفاتورة", "الاستحقاق", "أيام التأخير", "العملة", "الرصيد"])
+        for row in rows:
+            sheet.append([row["kind_label"], row["invoice"].number or row["invoice"].pk, row["party"].name, row["invoice"].issue_date, row["due_date"], row["days_overdue"], row["currency"], row["balance"]])
+        sheet.freeze_panes = "A5"
+        sheet.auto_filter.ref = sheet.dimensions
+        output = BytesIO()
+        workbook.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-aging-{company.code}.xlsx"'
+        return response
+    if file_type == "word":
+        document = Document()
+        heading = document.add_heading(f"أعمار الذمم — {company.name}", level=0)
+        _rtl_paragraph(heading)
+        paragraph = document.add_paragraph(f"حتى تاريخ: {as_of_date.isoformat()}")
+        _rtl_paragraph(paragraph)
+        table = document.add_table(rows=1, cols=8)
+        table.style = "Table Grid"
+        headers = ["النوع", "الفاتورة", "الطرف", "الاستحقاق", "أيام التأخير", "العملة", "الرصيد", "الحالة"]
+        for cell, label in zip(table.rows[0].cells, headers):
+            cell.text = label
+            for p in cell.paragraphs:
+                _rtl_paragraph(p)
+        for row in rows:
+            values = [row["kind_label"], str(row["invoice"].number or row["invoice"].pk), row["party"].name, row["due_date"].isoformat(), str(row["days_overdue"]), row["currency"], str(row["balance"]), row["bucket"]]
+            for cell, value in zip(table.add_row().cells, values):
+                cell.text = value
+                for p in cell.paragraphs:
+                    _rtl_paragraph(p)
+        output = BytesIO()
+        document.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-aging-{company.code}.docx"'
+        return response
+    return HttpResponse("نوع التصدير غير مدعوم.", status=400)
