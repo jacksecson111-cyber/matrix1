@@ -47,6 +47,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;ove
 {% if company %}
 <div class="side-heading">إدارة الشركة{% if company.name %} · {{ company.name }}{% endif %}</div>
 <a class="side-link {% if '/accounts/' in request.path %}active{% endif %}" href="{% url 'dashboard:accounts' company.id %}"><span class="side-icon">⌘</span>دليل الحسابات</a>
+<a class="side-link {% if '/currencies/' in request.path %}active{% endif %}" href="{% url 'dashboard:company_currencies' company.id %}"><span class="side-icon">¤</span>العملات وأسعار الصرف</a>
 <a class="side-link {% if '/parties/' in request.path %}active{% endif %}" href="{% url 'dashboard:parties' company.id %}"><span class="side-icon">♙</span>العملاء والموردون</a>
 <a class="side-link {% if '/journals/' in request.path %}active{% endif %}" href="{% url 'dashboard:journals' company.id %}"><span class="side-icon">▤</span>القيود المالية</a>
 <a class="side-link {% if request.path == '/companies/'|add:company.id|stringformat:'s'|add:'/' %}active{% endif %}" href="{% url 'dashboard:company_overview' company.id %}"><span class="side-icon">◫</span>ملخص الشركة</a>
