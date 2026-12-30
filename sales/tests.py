@@ -141,6 +141,15 @@ class InvoiceJournalPostingTests(TestCase):
         warehouse = Warehouse.objects.create(company=self.company, code="WH-1", name="Main warehouse")
         return inventory_account, cogs_account, item, warehouse
 
+    def test_purchase_tax_recoverability_is_not_assumed_by_default(self):
+        supplier = Party.objects.create(company=self.company, code="SUP-DEFAULT-TAX", name="Default tax supplier", kind=Party.Kind.SUPPLIER)
+        invoice = Invoice.objects.create(company=self.company, party=supplier, currency=self.eur, kind=Invoice.Kind.PURCHASE, issue_date=date(2026, 1, 5))
+        line = InvoiceLine.objects.create(
+            invoice=invoice, description="Taxed purchase", quantity=1,
+            unit_price=Decimal("100"), tax_rate=Decimal("10"),
+        )
+        self.assertFalse(line.tax_recoverable)
+
     def test_purchase_tax_recoverability_controls_stock_cost_and_input_tax(self):
         inventory_account, _cogs, item, warehouse = self._stock_setup()
         supplier = Party.objects.create(company=self.company, code="SUP-TAX", name="Tax supplier", kind=Party.Kind.SUPPLIER)
