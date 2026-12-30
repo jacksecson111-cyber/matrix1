@@ -164,3 +164,46 @@ class Payment(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("لا يمكن حذف دفعة مسجلة.")
+
+
+class InvoiceAccountingProfile(models.Model):
+    """Company-specific ledger mapping required before invoice journal posting."""
+    company = models.OneToOneField(Company, on_delete=models.PROTECT, related_name="invoice_accounting_profile")
+    receivable_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, related_name="invoice_profiles_receivable")
+    payable_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, related_name="invoice_profiles_payable")
+    sales_revenue_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, related_name="invoice_profiles_revenue")
+    purchase_expense_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, related_name="invoice_profiles_expense")
+    output_tax_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_output_tax")
+    input_tax_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_input_tax")
+    cash_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_cash")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def clean(self):
+        super().clean()
+        expected = {
+            "receivable_account": "asset",
+            "payable_account": "liability",
+            "sales_revenue_account": "revenue",
+            "purchase_expense_account": "expense",
+            "output_tax_account": "liability",
+            "input_tax_account": "asset",
+            "cash_account": "asset",
+        }
+        errors = {}
+        for field, account_type in expected.items():
+            account = getattr(self, field, None)
+            if account is None:
+                continue
+            if account.company_id != self.company_id:
+                errors[field] = "يجب أن يتبع الحساب الشركة نفسها."
+            elif account.account_type != account_type or account.is_group or not account.allow_entries or not account.is_active:
+                errors[field] = "نوع الحساب أو حالته لا يناسب هذا الربط."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"إعدادات ترحيل الفواتير — {self.company.name}"
