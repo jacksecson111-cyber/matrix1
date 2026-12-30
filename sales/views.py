@@ -405,16 +405,17 @@ def invoice_export_single_word(request, company_id, invoice_id):
     ]:
         p = document.add_paragraph(value)
         _rtl_paragraph(p)
-    table = document.add_table(rows=1, cols=6)
+    table = document.add_table(rows=1, cols=7)
     table.style = "Table Grid"
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
-    headers = ["الوصف", "الكمية", "سعر الوحدة", "الخصم", "الضريبة", "الإجمالي"]
+    headers = ["الوصف", "الكمية", "سعر الوحدة", "الخصم", "الضريبة", "قابلة للاسترداد", "الإجمالي"]
     for cell, label in zip(table.rows[0].cells, headers):
         cell.text = label
         for p in cell.paragraphs:
             _rtl_paragraph(p)
     for line in invoice.lines.all().order_by("pk"):
-        values = [line.description, str(line.quantity), str(line.unit_price), str(line.discount_amount), str(line.tax_amount), str(line.line_total)]
+        recoverable = ("نعم" if line.tax_recoverable else "لا") if invoice.kind == Invoice.Kind.PURCHASE else "—"
+        values = [line.description, str(line.quantity), str(line.unit_price), str(line.discount_amount), str(line.tax_amount), recoverable, str(line.line_total)]
         for cell, value in zip(table.add_row().cells, values):
             cell.text = value
             for p in cell.paragraphs:
@@ -511,9 +512,9 @@ def invoice_export_single_excel(request, company_id, invoice_id):
     sheet.append(["العملة", invoice.currency.code])
     sheet.append(["سعر الصرف المثبت", invoice.exchange_rate])
     sheet.append([])
-    sheet.append(["الوصف", "الكمية", "سعر الوحدة", "الخصم", "نسبة الضريبة", "قيمة الضريبة", "الإجمالي"])
+    sheet.append(["الوصف", "الكمية", "سعر الوحدة", "الخصم", "نسبة الضريبة", "قيمة الضريبة", "قابلة للاسترداد", "الإجمالي"])
     for line in invoice.lines.all().order_by("pk"):
-        sheet.append([line.description, line.quantity, line.unit_price, line.discount_amount, line.tax_rate, line.tax_amount, line.line_total])
+        sheet.append([line.description, line.quantity, line.unit_price, line.discount_amount, line.tax_rate, line.tax_amount, ("نعم" if line.tax_recoverable else "لا") if invoice.kind == Invoice.Kind.PURCHASE else "—", line.line_total])
     sheet.append([])
     sheet.append(["المجموع", invoice.subtotal])
     sheet.append(["إجمالي الخصم", invoice.discount_total])
@@ -522,7 +523,7 @@ def invoice_export_single_excel(request, company_id, invoice_id):
     sheet.append(["المدفوع", invoice.paid_total])
     sheet.append(["الرصيد المتبقي", invoice.balance_due])
     sheet.column_dimensions["A"].width = 32
-    for column in "BCDEFG":
+    for column in "BCDEFGH":
         sheet.column_dimensions[column].width = 18
     payments = workbook.create_sheet("الدفعات")
     payments.sheet_view.rightToLeft = True
