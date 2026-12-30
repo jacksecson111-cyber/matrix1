@@ -53,3 +53,16 @@ class CompanyCurrencyIsolationTests(TestCase):
         with self.assertRaises(ValidationError):
             rate.save()
         self.assertFalse(ExchangeRate.objects.filter(company=self.two).exists())
+
+    def test_existing_exchange_rate_is_immutable(self):
+        rate = ExchangeRate.objects.create(
+            company=self.one, from_currency=self.usd, to_currency=self.eur,
+            rate=Decimal("0.92"), effective_date=date(2026, 12, 29),
+        )
+        rate.rate = Decimal("0.95")
+        with self.assertRaises(ValidationError):
+            rate.save()
+        with self.assertRaises(ValidationError):
+            rate.delete()
+        rate.refresh_from_db()
+        self.assertEqual(rate.rate, Decimal("0.92"))
