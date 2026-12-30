@@ -12,5 +12,6 @@ urlpatterns = [
     path("accounting-settings/", views.invoice_accounting_settings, name="invoice_accounting_settings"),
     path("<int:invoice_id>/print/", views.invoice_print, name="invoice_print"),
     path("<int:invoice_id>/word/", views.invoice_export_single_word, name="invoice_export_single_word"),
+    path("<int:invoice_id>/excel/", views.invoice_export_single_excel, name="invoice_export_single_excel"),
     path("<int:invoice_id>/", views.invoice_detail, name="invoice_detail"),
 ]
