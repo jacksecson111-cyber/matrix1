@@ -3,7 +3,7 @@
 <div class="page-head">
   <div>
     <h1>كشف حساب الطرف</h1>
-    <p>{{ party.name }} · {{ party.get_kind_display() }} · {{ company.name }}</p>
+    <p>{{ party.name }} · {{ party.get_kind_display }} · {{ company.name }}</p>
   </div>
   <div class="actions">
     <a class="btn secondary" href="{% url 'sales:party_statement_export_excel' company.id party.id %}?from={{ from_date }}&to={{ to_date }}">تصدير Excel</a>
