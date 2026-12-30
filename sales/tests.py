@@ -210,15 +210,16 @@ class InvoiceJournalPostingTests(TestCase):
             timezone="Europe/Rome"
         ), code="1001", name="Foreign Bank", account_type="asset")
         foreign_company = foreign_gl.company
-        foreign_currency = Currency.objects.create(code="GBP", name_ar="جنيه", name_en="Pound")
         foreign_account = TreasuryAccount.objects.create(
             company=foreign_company, name="Foreign Bank", kind=TreasuryAccount.Kind.BANK,
-            gl_account=foreign_gl, currency=foreign_currency,
+            gl_account=foreign_gl, currency=self.eur,
         )
         invoice = Invoice.objects.create(
             company=self.company, party=self.party, currency=self.eur,
             kind=Invoice.Kind.SALES, issue_date=date(2026,1,5),
         )
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
         with self.assertRaises(ValidationError):
             Payment.objects.create(
                 invoice=invoice, treasury_account=foreign_account,
