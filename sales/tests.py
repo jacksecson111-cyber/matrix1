@@ -5,7 +5,7 @@ from django.test import TestCase
 from core.models import Company
 from parties.models import Party
 from currencies.models import Currency, CompanyCurrency
-from .models import Invoice, InvoiceLine
+from .models import Invoice, InvoiceLine, Payment
 
 class InvoiceIsolationTests(TestCase):
     def setUp(self):
@@ -41,3 +41,19 @@ class InvoiceIsolationTests(TestCase):
         invoice.save()
         with self.assertRaises(ValidationError):
             InvoiceLine.objects.create(invoice=invoice, description="Late edit", quantity=1, unit_price=Decimal("5"))
+
+    def test_line_totals_and_partial_payments(self):
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, issue_date=date(2026,1,1))
+        line = InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=Decimal("2"), unit_price=Decimal("50"), discount_amount=Decimal("10"), tax_rate=Decimal("10"))
+        invoice.refresh_from_db()
+        self.assertEqual(line.tax_amount, Decimal("9.0000"))
+        self.assertEqual(line.line_total, Decimal("99.0000"))
+        self.assertEqual(invoice.grand_total, Decimal("99.0000"))
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        Payment.objects.create(invoice=invoice, payment_date=date(2026,1,2), amount=Decimal("40"))
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.paid_total, Decimal("40"))
+        self.assertEqual(invoice.balance_due, Decimal("59.0000"))
+        with self.assertRaises(ValidationError):
+            Payment.objects.create(invoice=invoice, payment_date=date(2026,1,3), amount=Decimal("60"))
