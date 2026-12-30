@@ -171,6 +171,20 @@ def invoice_detail(request, company_id, invoice_id):
 
 
 @login_required
+def invoice_print(request, company_id, invoice_id):
+    company, _can_edit = _scope(request, company_id)
+    invoice = get_object_or_404(
+        Invoice.objects.select_related("party", "currency", "company"),
+        pk=invoice_id, company=company,
+    )
+    return render(request, "sales/invoice_print.html", {
+        "company": company,
+        "invoice": invoice,
+        "lines": invoice.lines.all().order_by("pk"),
+    })
+
+
+@login_required
 def invoice_accounting_settings(request, company_id):
     company, can_edit = _scope(request, company_id)
     if not can_edit:
