@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry
+from audit.models import AuditLog
 from .services import post_invoice_to_journal, post_payment_to_journal
 from core.models import Company, CompanyMembership
 from parties.models import Party
@@ -152,12 +153,15 @@ class InvoiceJournalPostingTests(TestCase):
                 "output_tax_account": self.output_tax.pk,
                 "input_tax_account": self.input_tax.pk,
                 "cash_account": self.cash.pk,
+                "reason": "تهيئة حسابات دورة الفواتير",
             },
         )
         self.assertEqual(response.status_code, 302)
         profile = InvoiceAccountingProfile.objects.get(company=self.company)
         self.assertEqual(profile.receivable_account_id, self.ar.pk)
         self.assertEqual(profile.cash_account_id, self.cash.pk)
+        audit = AuditLog.objects.filter(company=self.company, entity_type="InvoiceAccountingProfile").latest("created_at")
+        self.assertEqual(audit.reason, "تهيئة حسابات دورة الفواتير")
 
     def test_viewer_cannot_change_company_invoice_account_mappings(self):
         viewer = get_user_model().objects.create_user(username="posting-viewer", password="not-used-test-password")
