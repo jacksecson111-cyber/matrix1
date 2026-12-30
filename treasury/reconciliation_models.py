@@ -106,6 +106,11 @@ class BankStatementLine(models.Model):
                 errors["matched_transaction"] = "يجب أن تطابق الحركة المرحلة مبلغ واتجاه سطر الكشف."
         if self.matched_transfer_id:
             transfer = self.matched_transfer
+            duplicate_match = BankStatementLine.objects.filter(
+                statement_id=self.statement_id, matched_transfer_id=self.matched_transfer_id,
+            ).exclude(pk=self.pk).exists()
+            if duplicate_match:
+                errors["matched_transfer"] = "لا يمكن مطابقة التحويل نفسه أكثر من مرة في كشف الحساب ذاته."
             if transfer.company_id != self.statement.company_id:
                 errors["matched_transfer"] = "التحويل لا يتبع الشركة نفسها."
             expected = transfer.amount if transfer.destination_account_id == self.statement.treasury_account_id else -transfer.amount
