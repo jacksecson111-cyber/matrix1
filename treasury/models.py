@@ -124,3 +124,61 @@ class CashTransaction(models.Model):
 
     def __str__(self):
         return f"{self.get_direction_display()} {self.amount} {self.treasury_account.currency.code}"
+
+
+class TreasuryTransfer(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "مسودة"
+        POSTED = "posted", "مرحّلة"
+
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="treasury_transfers")
+    source_account = models.ForeignKey(TreasuryAccount, on_delete=models.PROTECT, related_name="outgoing_transfers")
+    destination_account = models.ForeignKey(TreasuryAccount, on_delete=models.PROTECT, related_name="incoming_transfers")
+    transfer_date = models.DateField()
+    amount = models.DecimalField(max_digits=24, decimal_places=4)
+    reference = models.CharField(max_length=100, blank=True)
+    description = models.CharField(max_length=255)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
+    journal_entry = models.OneToOneField(JournalEntry, on_delete=models.PROTECT, null=True, blank=True, related_name="treasury_transfer")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_treasury_transfers")
+    posted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="posted_treasury_transfers")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    posted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-transfer_date", "-id"]
+        constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="treasury_transfer_amount_positive")]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.amount is not None and self.amount <= 0:
+            errors["amount"] = "يجب أن يكون مبلغ التحويل أكبر من صفر."
+        if self.company_id and self.source_account_id and self.source_account.company_id != self.company_id:
+            errors["source_account"] = "حساب المصدر لا يتبع الشركة نفسها."
+        if self.company_id and self.destination_account_id and self.destination_account.company_id != self.company_id:
+            errors["destination_account"] = "حساب الوجهة لا يتبع الشركة نفسها."
+        if self.source_account_id and self.destination_account_id:
+            if self.source_account_id == self.destination_account_id:
+                errors["destination_account"] = "يجب أن يختلف حساب الوجهة عن حساب المصدر."
+            elif self.source_account.currency_id != self.destination_account.currency_id:
+                errors["destination_account"] = "التحويل الداخلي يتطلب تطابق العملة بين الحسابين حالياً."
+            if not self.source_account.is_active or not self.destination_account.is_active:
+                errors["source_account"] = "يجب أن يكون حسابا التحويل نشطين."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.pk and type(self).objects.filter(pk=self.pk, status=self.Status.POSTED).exists():
+            raise ValidationError("التحويل المرحّل غير قابل للتعديل.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if self.status == self.Status.POSTED:
+            raise ValidationError("لا يمكن حذف تحويل خزينة مرحّل.")
+        return super().delete(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.source_account.name} → {self.destination_account.name}: {self.amount}"
