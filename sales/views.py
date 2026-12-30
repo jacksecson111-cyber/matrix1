@@ -11,6 +11,7 @@ from core.models import Company, CompanyMembership
 from currencies.models import CompanyCurrency, Currency, ExchangeRate
 from parties.models import Party
 from .models import Invoice, InvoiceLine, Payment
+from .services import post_invoice_to_journal
 
 EDITOR_ROLES = {CompanyMembership.OWNER, CompanyMembership.ADMIN, CompanyMembership.ACCOUNTANT}
 
@@ -127,6 +128,11 @@ def invoice_detail(request, company_id, invoice_id):
                     locked.status = Invoice.Status.ISSUED
                     locked.save()
                 messages.success(request, "تم اعتماد الفاتورة وتثبيت رقمها.")
+            elif action == "post_accounting":
+                if not can_edit or invoice.status != Invoice.Status.ISSUED:
+                    return HttpResponseForbidden("لا تملك صلاحية ترحيل الفاتورة محاسبياً.")
+                entry = post_invoice_to_journal(invoice.pk, request.user)
+                messages.success(request, f"تم ترحيل الفاتورة محاسبياً بالقيد رقم {entry.entry_number}.")
             elif action == "payment":
                 if not can_edit or invoice.status != Invoice.Status.ISSUED:
                     return HttpResponseForbidden("لا تملك صلاحية تسجيل الدفعة.")
