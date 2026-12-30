@@ -77,7 +77,7 @@ class BankStatementLine(models.Model):
     running_balance = models.DecimalField(max_digits=24, decimal_places=4, null=True, blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.UNMATCHED)
     matched_transaction = models.OneToOneField(CashTransaction, on_delete=models.PROTECT, null=True, blank=True, related_name="statement_match")
-    matched_transfer = models.OneToOneField(TreasuryTransfer, on_delete=models.PROTECT, null=True, blank=True, related_name="statement_match")
+    matched_transfer = models.ForeignKey(TreasuryTransfer, on_delete=models.PROTECT, null=True, blank=True, related_name="statement_matches")
     ignore_reason = models.CharField(max_length=255, blank=True)
     matched_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="matched_statement_lines")
     matched_at = models.DateTimeField(null=True, blank=True)
@@ -85,7 +85,7 @@ class BankStatementLine(models.Model):
     class Meta:
         ordering = ["line_date", "id"]
         constraints = [
-            models.CheckConstraint(condition=~Q(amount=0), name="bank_statement_line_amount_nonzero"),
+            models.CheckConstraint(condition=Q(amount__gt=0) | Q(amount__lt=0), name="bank_statement_line_amount_nonzero"),
             models.CheckConstraint(
                 condition=(
                     Q(status="unmatched", matched_transaction__isnull=True, matched_transfer__isnull=True, ignore_reason="")
