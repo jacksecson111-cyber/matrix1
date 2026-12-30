@@ -77,3 +77,75 @@ def post_cash_transaction(transaction_id, user):
         reason="ترحيل حركة صندوق أو بنك إلى اليومية",
     )
     return posted
+
+
+@transaction.atomic
+def post_treasury_transfer(transfer_id, user):
+    from .models import TreasuryTransfer
+
+    transfer = TreasuryTransfer.objects.select_for_update().select_related(
+        "company", "source_account__gl_account", "source_account__currency",
+        "destination_account__gl_account", "destination_account__currency",
+    ).get(pk=transfer_id)
+    if transfer.status != TreasuryTransfer.Status.DRAFT:
+        if transfer.journal_entry_id and transfer.journal_entry.status == JournalEntry.Status.POSTED:
+            return transfer.journal_entry
+        raise ValidationError("حالة التحويل غير صالحة للترحيل.")
+    transfer.full_clean()
+    year = FiscalYear.objects.filter(
+        company=transfer.company, status=FiscalYear.Status.OPEN,
+        start_date__lte=transfer.transfer_date, end_date__gte=transfer.transfer_date,
+    ).first()
+    if year is None:
+        raise ValidationError("لا توجد سنة مالية مفتوحة تشمل تاريخ التحويل.")
+    period = AccountingPeriod.objects.filter(
+        fiscal_year=year, status=AccountingPeriod.Status.OPEN,
+        start_date__lte=transfer.transfer_date, end_date__gte=transfer.transfer_date,
+    ).first()
+    if period is None:
+        raise ValidationError("لا توجد فترة محاسبية مفتوحة تشمل تاريخ التحويل.")
+    reference = f"FINORA-TRANSFER-{transfer.pk}"
+    existing = JournalEntry.objects.filter(company=transfer.company, reference=reference).first()
+    if existing:
+        if existing.status == JournalEntry.Status.POSTED:
+            transfer.journal_entry = existing
+            transfer.status = TreasuryTransfer.Status.POSTED
+            transfer.posted_by = user
+            transfer.posted_at = timezone.now()
+            transfer.save(update_fields=["journal_entry", "status", "posted_by", "posted_at", "updated_at"])
+            return existing
+        raise ValidationError("يوجد قيد سابق غير مرحّل لهذا التحويل؛ راجعه قبل المتابعة.")
+    entry = JournalEntry(
+        company=transfer.company, fiscal_year=year, period=period,
+        entry_date=transfer.transfer_date, reference=reference,
+        description=f"تحويل داخلي: {transfer.source_account.name} إلى {transfer.destination_account.name}",
+    )
+    entry.full_clean()
+    entry.save()
+    currency_id = transfer.source_account.currency_id
+    add_journal_line(
+        entry.pk, transfer.destination_account.gl_account_id,
+        debit=transfer.amount, currency_id=currency_id,
+        description=f"استلام تحويل من {transfer.source_account.name}",
+    )
+    add_journal_line(
+        entry.pk, transfer.source_account.gl_account_id,
+        credit=transfer.amount, currency_id=currency_id,
+        description=f"تحويل إلى {transfer.destination_account.name}",
+    )
+    posted = post_journal_entry(entry.pk, user)
+    transfer.journal_entry = posted
+    transfer.status = TreasuryTransfer.Status.POSTED
+    transfer.posted_by = user
+    transfer.posted_at = timezone.now()
+    transfer.save(update_fields=["journal_entry", "status", "posted_by", "posted_at", "updated_at"])
+    AuditLog.objects.create(
+        company=transfer.company, user=user, action=AuditLog.Action.POST,
+        entity_type="TreasuryTransfer", object_id=str(transfer.pk),
+        object_label=str(transfer),
+        changes={"journal_entry": posted.pk, "amount": str(transfer.amount),
+                 "source_account": transfer.source_account_id,
+                 "destination_account": transfer.destination_account_id},
+        reason="ترحيل تحويل داخلي بين حسابات الصندوق والبنك",
+    )
+    return posted
