@@ -13,7 +13,7 @@ from parties.models import Party
 from accounting.models import Account
 from .models import InvoiceAccountingProfile
 from .models import Invoice, InvoiceLine, Payment
-from .services import post_invoice_to_journal
+from .services import post_invoice_to_journal, post_payment_to_journal
 
 EDITOR_ROLES = {CompanyMembership.OWNER, CompanyMembership.ADMIN, CompanyMembership.ACCOUNTANT}
 
@@ -135,6 +135,12 @@ def invoice_detail(request, company_id, invoice_id):
                     return HttpResponseForbidden("لا تملك صلاحية ترحيل الفاتورة محاسبياً.")
                 entry = post_invoice_to_journal(invoice.pk, request.user)
                 messages.success(request, f"تم ترحيل الفاتورة محاسبياً بالقيد رقم {entry.entry_number}.")
+            elif action == "post_payment":
+                if not can_edit or invoice.status != Invoice.Status.ISSUED:
+                    return HttpResponseForbidden("لا تملك صلاحية ترحيل الدفعة.")
+                payment = get_object_or_404(Payment, pk=request.POST.get("payment_id"), invoice=invoice)
+                entry = post_payment_to_journal(payment.pk, request.user)
+                messages.success(request, f"تم ترحيل الدفعة إلى القيد رقم {entry.entry_number}.")
             elif action == "payment":
                 if not can_edit or invoice.status != Invoice.Status.ISSUED:
                     return HttpResponseForbidden("لا تملك صلاحية تسجيل الدفعة.")
