@@ -47,7 +47,7 @@ class Migration(migrations.Migration):
                 ("matched_at", models.DateTimeField(blank=True, null=True)),
                 ("matched_by", models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name="matched_statement_lines", to=settings.AUTH_USER_MODEL)),
                 ("matched_transaction", models.OneToOneField(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name="statement_match", to="treasury.cashtransaction")),
-                ("matched_transfer", models.OneToOneField(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name="statement_match", to="treasury.treasurytransfer")),
+                ("matched_transfer", models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name="statement_matches", to="treasury.treasurytransfer")),
                 ("statement", models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name="lines", to="treasury.bankstatement")),
             ],
             options={"ordering": ["line_date", "id"]},
