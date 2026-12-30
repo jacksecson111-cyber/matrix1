@@ -195,7 +195,8 @@ class InvoiceJournalPostingTests(TestCase):
 
     def test_invoice_inventory_uses_saved_invoice_exchange_rate(self):
         _inventory, _cogs, item, warehouse = self._stock_setup()
-        CompanyCurrency.objects.create(company=self.company, currency=self.usd, is_enabled=True, is_default=False)
+        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+        CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True, is_default=False)
         ExchangeRate.objects.create(company=self.company, from_currency=self.usd, to_currency=self.eur, rate=Decimal("0.8000000000"), effective_date=date(2026, 1, 1))
         supplier = Party.objects.create(company=self.company, code="SUP-FX", name="FX supplier", kind=Party.Kind.SUPPLIER)
         invoice = Invoice.objects.create(company=self.company, party=supplier, currency=self.usd, kind=Invoice.Kind.PURCHASE, issue_date=date(2026, 1, 5), exchange_rate=Decimal("0.9000000000"))
