@@ -97,6 +97,10 @@ class StockBalance(models.Model):
         if self.warehouse_id and self.item_id and self.warehouse.company_id != self.item.company_id:
             raise ValidationError("يجب أن يتبع المستودع والصنف الشركة نفسها.")
 
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
 
 class StockMovement(models.Model):
     class Direction(models.TextChoices):
@@ -140,6 +144,13 @@ class StockMovement(models.Model):
             errors["item"] = "الصنف لا يتبع الشركة نفسها."
         if self.item_id and self.item.kind != Item.Kind.PRODUCT:
             errors["item"] = "لا يمكن إنشاء حركة مخزون لخدمة."
+        if self.currency_id and self.company_id:
+            from currencies.models import CompanyCurrency
+            currency_allowed = self.currency.code == self.company.base_currency or CompanyCurrency.objects.filter(
+                company_id=self.company_id, currency_id=self.currency_id, is_enabled=True
+            ).exists()
+            if not currency_allowed:
+                errors["currency"] = "العملة غير مفعلة لهذه الشركة."
         if self.direction == self.Direction.OUT and self.unit_cost == 0:
             # Cost can be zero only when explicitly justified later; prevent silent valuation gaps.
             errors["unit_cost"] = "أدخل تكلفة الوحدة قبل إخراج المخزون."
