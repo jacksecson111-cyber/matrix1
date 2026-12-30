@@ -124,6 +124,7 @@ class StockMovement(models.Model):
     quantity = models.DecimalField(max_digits=20, decimal_places=4)
     unit_cost = models.DecimalField(max_digits=20, decimal_places=4, default=Decimal("0"))
     valuation_exchange_rate = models.DecimalField(max_digits=24, decimal_places=10, default=Decimal("1"))
+    exchange_rate_override = models.DecimalField(max_digits=24, decimal_places=10, null=True, blank=True)
     valuation_unit_cost = models.DecimalField(max_digits=24, decimal_places=6, default=Decimal("0"))
     valuation_total = models.DecimalField(max_digits=24, decimal_places=4, default=Decimal("0"))
     currency = models.ForeignKey(Currency, on_delete=models.PROTECT, related_name="stock_movements")
@@ -141,6 +142,7 @@ class StockMovement(models.Model):
             models.CheckConstraint(condition=Q(quantity__gt=0), name="inventory_movement_quantity_positive"),
             models.CheckConstraint(condition=Q(unit_cost__gte=0), name="inventory_movement_cost_nonnegative"),
             models.CheckConstraint(condition=Q(valuation_exchange_rate__gt=0) & Q(valuation_unit_cost__gte=0) & Q(valuation_total__gte=0), name="inventory_movement_valuation_nonnegative"),
+            models.CheckConstraint(condition=Q(exchange_rate_override__isnull=True) | Q(exchange_rate_override__gt=0), name="inventory_movement_exchange_override_positive"),
         ]
 
     def clean(self):
