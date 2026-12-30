@@ -117,6 +117,8 @@ class InvoiceLine(models.Model):
     tax_rate = models.DecimalField(max_digits=9, decimal_places=4, default=0)
     tax_amount = models.DecimalField(max_digits=24, decimal_places=4, default=0)
     line_total = models.DecimalField(max_digits=24, decimal_places=4, default=0)
+    item = models.ForeignKey("inventory.Item", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_lines")
+    warehouse = models.ForeignKey("inventory.Warehouse", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_lines")
 
     class Meta:
         constraints = [
@@ -128,6 +130,15 @@ class InvoiceLine(models.Model):
         super().clean()
         if self.invoice_id and self.invoice.status != Invoice.Status.DRAFT:
             raise ValidationError("لا يمكن تعديل تفاصيل فاتورة غير مسودة.")
+        if self.item_id or self.warehouse_id:
+            if not self.item_id or not self.warehouse_id:
+                raise ValidationError("اختر الصنف والمستودع معاً.")
+            if self.item.company_id != self.invoice.company_id or self.warehouse.company_id != self.invoice.company_id:
+                raise ValidationError("الصنف والمستودع يجب أن يتبعا شركة الفاتورة.")
+            if self.item.kind != "product" or not self.item.track_stock:
+                raise ValidationError("يمكن ربط بند الفاتورة بصنف مخزني متتبع فقط.")
+            if not self.item.is_active or not self.warehouse.is_active:
+                raise ValidationError("الصنف أو المستودع غير نشط.")
         if self.discount_amount > self.quantity * self.unit_price:
             raise ValidationError({"discount_amount": "الخصم يتجاوز قيمة السطر."})
         if self.tax_rate > 100:
@@ -219,6 +230,8 @@ class InvoiceAccountingProfile(models.Model):
     output_tax_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_output_tax")
     input_tax_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_input_tax")
     cash_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_cash")
+    inventory_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_inventory")
+    cost_of_goods_sold_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_cogs")
     updated_at = models.DateTimeField(auto_now=True)
 
     def clean(self):
@@ -231,6 +244,8 @@ class InvoiceAccountingProfile(models.Model):
             "output_tax_account": "liability",
             "input_tax_account": "asset",
             "cash_account": "asset",
+            "inventory_account": "asset",
+            "cost_of_goods_sold_account": "expense",
         }
         errors = {}
         for field, account_type in expected.items():
