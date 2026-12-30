@@ -1,0 +1,17 @@
+{% extends "dashboard/base.html" %}
+{% block title %}ربط الحسابات · FINORA{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>ربط الحسابات المحاسبية</h1><p class="muted">{{ company.name }} · إعداد الحسابات المستخدمة في ترحيل فواتير المبيعات والمشتريات.</p></div><span class="pill">{% if profile %}الإعداد محفوظ{% else %}لم يكتمل الإعداد{% endif %}</span></div>
+<div class="card">
+<p class="muted">يجب اختيار حسابات من دليل هذه الشركة فقط. الحسابات التجميعية وغير النشطة لا تظهر هنا. الحسابات الضريبية اختيارية ما لم تتضمن الفاتورة ضريبة. يلزم حساب الصندوق قبل ترحيل الدفعات.</p>
+<form method="post">{% csrf_token %}
+<div class="form-grid">
+{% for field, label in field_labels.items %}
+<div><label for="{{ field }}">{{ label }}</label><select id="{{ field }}" name="{{ field }}" {% if field != "output_tax_account" and field != "input_tax_account" and field != "cash_account" %}required{% endif %}><option value="">— اختر الحساب —</option>{% for account in accounts|get_item:field %}<option value="{{ account.pk }}" {% if profile and account.pk == profile|get_attr:field|default_if_none:0 %}selected{% endif %}>{{ account.code }} · {{ account.name }}</option>{% endfor %}</select></div>
+{% endfor %}
+</div>
+<button type="submit">حفظ ربط الحسابات</button>
+</form>
+</div>
+<div class="actions"><a class="btn secondary" href="{% url 'sales:invoice_list' company.id %}">العودة إلى الفواتير</a><a class="btn secondary" href="{% url 'dashboard:accounts' company.id %}">فتح دليل الحسابات</a></div>
+{% endblock %}
