@@ -27,7 +27,10 @@ class TreasuryAccount(models.Model):
 
     class Meta:
         ordering = ["company_id", "kind", "name"]
-        constraints = [models.UniqueConstraint(fields=["company", "name"], name="unique_treasury_account_name_per_company")]
+        constraints = [
+            models.UniqueConstraint(fields=["company", "name"], name="unique_treasury_account_name_per_company"),
+            models.UniqueConstraint(fields=["company", "gl_account"], name="unique_treasury_gl_account_per_company"),
+        ]
 
     def clean(self):
         super().clean()
