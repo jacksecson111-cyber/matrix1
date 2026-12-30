@@ -81,7 +81,10 @@ def reconciliation_differences(statement):
     unmatched_transfers = posted_transfers.exclude(
         statement_matches__statement=statement,
     )
-    statement_total = statement.lines.exclude(status=BankStatementLine.Status.IGNORED).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    # Every bank statement line affects the bank balance, including ignored lines.
+    # Ignoring a line means it is intentionally not matched, not that it vanishes
+    # from the statement arithmetic.
+    statement_total = statement.lines.aggregate(total=Sum("amount"))["total"] or Decimal("0")
     calculated_closing = statement.opening_balance + statement_total
 
     # Compare balances with posted ledger movements in the treasury account currency.
