@@ -229,6 +229,29 @@ class InvoiceJournalPostingTests(TestCase):
         self.assertEqual(foreign_response.status_code, 404)
 
 
+    def test_supplier_statement_tracks_purchase_payable_credit_balance(self):
+        supplier = Party.objects.create(company=self.company, code="S-POST", name="Supplier", kind=Party.Kind.SUPPLIER)
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        invoice = Invoice.objects.create(company=self.company, party=supplier, currency=self.eur, kind=Invoice.Kind.PURCHASE, number=78, issue_date=date(2026,1,6))
+        InvoiceLine.objects.create(invoice=invoice, description="Supplies", quantity=1, unit_price=Decimal("125"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        entry = post_invoice_to_journal(invoice.pk, self.user)
+        payable = next(line for line in entry.lines.all() if line.account_id == self.ap.pk)
+        self.assertEqual(payable.party_id, supplier.pk)
+        self.client.force_login(self.user)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/parties/{supplier.pk}/statement/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "125,0000")
+        excel = self.client.get(f"/companies/{self.company.pk}/sales/parties/{supplier.pk}/statement/excel/")
+        word = self.client.get(f"/companies/{self.company.pk}/sales/parties/{supplier.pk}/statement/word/")
+        self.assertEqual(excel.status_code, 200)
+        self.assertIn("spreadsheetml", excel["Content-Type"])
+        self.assertEqual(word.status_code, 200)
+        self.assertIn("wordprocessingml", word["Content-Type"])
+
+
 class InvoicePrintAccessTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(code="PRINT-A", name="Print Company", country="IT", base_currency="EUR", timezone="Europe/Rome")
