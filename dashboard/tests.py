@@ -297,3 +297,31 @@ class TrialBalanceReportTests(TestCase):
         self.client.force_login(outsider)
         response = self.client.get(reverse("dashboard:trial_balance", args=[self.company.pk]))
         self.assertEqual(response.status_code, 404)
+
+
+    def test_general_ledger_opening_balance_and_company_scoped_exports(self):
+        entry = JournalEntry.objects.create(company=self.company, fiscal_year=self.year, period=self.period, entry_date=date(2026,1,10), description="Ledger opening")
+        add_journal_line(entry.pk, self.cash.pk, debit="75")
+        add_journal_line(entry.pk, self.revenue.pk, credit="75")
+        post_journal_entry(entry.pk, self.user)
+        self.client.force_login(self.user)
+        url = reverse("dashboard:general_ledger", args=[self.company.pk])
+        response = self.client.get(url, {"account": self.cash.pk, "from": "2026-01-11", "to": "2026-12-31"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["opening"], Decimal("75.0000"))
+        self.assertEqual(response.context["closing"], Decimal("75.0000"))
+        self.assertContains(response, "75,0000")
+        for file_type, content_type in [
+            ("excel", "spreadsheetml"),
+            ("word", "wordprocessingml"),
+        ]:
+            exported = self.client.get(
+                reverse("dashboard:general_ledger_export", args=[self.company.pk, file_type]),
+                {"account": self.cash.pk, "to": "2026-12-31"},
+            )
+            self.assertEqual(exported.status_code, 200)
+            self.assertIn(content_type, exported["Content-Type"])
+        outsider = get_user_model().objects.create_user(username="ledger-outsider", password="Strong-test-pass-928!")
+        self.client.force_login(outsider)
+        denied = self.client.get(url, {"account": self.cash.pk, "to": "2026-12-31"})
+        self.assertEqual(denied.status_code, 404)
