@@ -7,7 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.models import Company, CompanyMembership
-from currencies.models import Currency
+from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from inventory.models import Item, Warehouse, StockBalance, StockMovement
 from inventory.services import post_stock_movement
 
@@ -92,3 +92,59 @@ class InventoryWorkflowTests(TestCase):
     def test_non_member_cannot_open_company_inventory(self):
         self.client.force_login(self.outsider)
         self.assertEqual(self.client.get(reverse("inventory:home", args=[self.company.pk])).status_code, 404)
+
+    def test_weighted_average_cost_recalculates_after_receipts_and_issue(self):
+        first = self.make_movement(direction=StockMovement.Direction.IN, quantity="10", cost="2")
+        post_stock_movement(movement_id=first.pk, user=self.owner)
+        second = self.make_movement(direction=StockMovement.Direction.IN, quantity="10", cost="4")
+        post_stock_movement(movement_id=second.pk, user=self.owner)
+        balance = StockBalance.objects.get(company=self.company, warehouse=self.warehouse, item=self.item)
+        self.assertEqual(balance.quantity, Decimal("20"))
+        self.assertEqual(balance.average_unit_cost, Decimal("3.000000"))
+        self.assertEqual(balance.inventory_value, Decimal("60.00"))
+
+        issue = self.make_movement(direction=StockMovement.Direction.OUT, quantity="5", cost="0.01")
+        post_stock_movement(movement_id=issue.pk, user=self.owner)
+        balance.refresh_from_db()
+        issue.refresh_from_db()
+        self.assertEqual(balance.quantity, Decimal("15"))
+        self.assertEqual(balance.average_unit_cost, Decimal("3.000000"))
+        self.assertEqual(balance.inventory_value, Decimal("45.00"))
+        self.assertEqual(issue.valuation_unit_cost, Decimal("3.000000"))
+        self.assertEqual(issue.valuation_total, Decimal("15.00"))
+
+    def test_foreign_currency_receipt_uses_historical_company_rate(self):
+        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+        CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
+        ExchangeRate.objects.create(
+            company=self.company, from_currency=usd, to_currency=self.eur,
+            rate=Decimal("0.92"), effective_date=date(2026, 1, 1),
+        )
+        movement = StockMovement.objects.create(
+            company=self.company, warehouse=self.warehouse, item=self.item,
+            movement_date=date(2026, 1, 15), direction=StockMovement.Direction.IN,
+            quantity=Decimal("2"), unit_cost=Decimal("10"), currency=usd,
+            created_by=self.owner,
+        )
+        post_stock_movement(movement_id=movement.pk, user=self.owner)
+        movement.refresh_from_db()
+        balance = StockBalance.objects.get(company=self.company, warehouse=self.warehouse, item=self.item)
+        self.assertEqual(movement.valuation_exchange_rate, Decimal("0.92"))
+        self.assertEqual(movement.valuation_unit_cost, Decimal("9.200000"))
+        self.assertEqual(movement.valuation_total, Decimal("18.40"))
+        self.assertEqual(balance.inventory_value, Decimal("18.40"))
+
+    def test_foreign_currency_receipt_requires_historical_exchange_rate(self):
+        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+        CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
+        movement = StockMovement.objects.create(
+            company=self.company, warehouse=self.warehouse, item=self.item,
+            movement_date=date(2026, 1, 15), direction=StockMovement.Direction.IN,
+            quantity=Decimal("1"), unit_cost=Decimal("10"), currency=usd,
+            created_by=self.owner,
+        )
+        with self.assertRaises(ValidationError):
+            post_stock_movement(movement_id=movement.pk, user=self.owner)
+        movement.refresh_from_db()
+        self.assertEqual(movement.status, StockMovement.Status.DRAFT)
+        self.assertFalse(StockBalance.objects.filter(company=self.company).exists())
