@@ -566,3 +566,138 @@ def sales_reports(request, company_id):
         "summary": sorted(by_currency.values(), key=lambda row: row["currency"]),
         "kind": kind, "from_date": start_raw, "to_date": end_raw,
     })
+
+
+def _party_statement_data(company, party, start_date=None, end_date=None):
+    from accounting.models import JournalLine
+    lines = JournalLine.objects.filter(
+        party=party, entry__company=company, entry__status="posted"
+    ).select_related("entry", "account", "currency").order_by(
+        "entry__entry_date", "entry__entry_number", "pk"
+    )
+    is_customer = party.kind in (Party.Kind.CUSTOMER, Party.Kind.BOTH)
+    def signed(line):
+        return line.base_debit - line.base_credit if is_customer else line.base_credit - line.base_debit
+    opening = Decimal("0")
+    if start_date:
+        for line in lines.filter(entry__entry_date__lt=start_date):
+            opening += signed(line)
+        lines = lines.filter(entry__entry_date__gte=start_date)
+    if end_date:
+        lines = lines.filter(entry__entry_date__lte=end_date)
+    balance = opening
+    rows = []
+    for line in lines:
+        movement = signed(line)
+        balance += movement
+        rows.append({
+            "date": line.entry.entry_date,
+            "entry_number": line.entry.entry_number,
+            "reference": line.entry.reference,
+            "description": line.description or line.entry.description,
+            "account": str(line.account),
+            "currency": line.currency.code if line.currency_id else company.base_currency,
+            "debit": line.debit,
+            "credit": line.credit,
+            "base_debit": line.base_debit,
+            "base_credit": line.base_credit,
+            "movement": movement,
+            "balance": balance,
+        })
+    return opening, rows, balance
+
+
+@login_required
+def party_statement(request, company_id, party_id):
+    company, _can_edit = _scope(request, company_id)
+    party = get_object_or_404(Party, pk=party_id, company=company)
+    try:
+        start_raw = request.GET.get("from", "").strip()
+        end_raw = request.GET.get("to", "").strip()
+        start_date = date.fromisoformat(start_raw) if start_raw else None
+        end_date = date.fromisoformat(end_raw) if end_raw else None
+        if start_date and end_date and end_date < start_date:
+            raise ValueError("تاريخ النهاية يجب ألا يسبق تاريخ البداية.")
+    except ValueError as exc:
+        messages.error(request, str(exc) or "صيغة التاريخ غير صحيحة.")
+        return redirect("sales:party_statement", company_id=company.pk, party_id=party.pk)
+    opening, rows, closing = _party_statement_data(company, party, start_date, end_date)
+    return render(request, "sales/party_statement.html", {
+        "company": company, "party": party, "rows": rows,
+        "opening": opening, "closing": closing,
+        "from_date": start_raw, "to_date": end_raw,
+        "balance_label": "رصيد مدين" if party.kind in (Party.Kind.CUSTOMER, Party.Kind.BOTH) else "رصيد دائن",
+    })
+
+
+@login_required
+def party_statement_export_excel(request, company_id, party_id):
+    company, _can_edit = _scope(request, company_id)
+    party = get_object_or_404(Party, pk=party_id, company=company)
+    try:
+        start_raw, end_raw = request.GET.get("from", "").strip(), request.GET.get("to", "").strip()
+        start_date = date.fromisoformat(start_raw) if start_raw else None
+        end_date = date.fromisoformat(end_raw) if end_raw else None
+        if start_date and end_date and end_date < start_date:
+            raise ValueError
+    except ValueError:
+        return HttpResponse("نطاق التاريخ غير صالح.", status=400)
+    opening, rows, closing = _party_statement_data(company, party, start_date, end_date)
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "كشف الحساب"
+    sheet.sheet_view.rightToLeft = True
+    sheet.append(["الشركة", company.name])
+    sheet.append(["الطرف", party.name])
+    sheet.append(["نوع الطرف", party.get_kind_display()])
+    sheet.append(["العملة الأساسية", company.base_currency])
+    sheet.append(["الرصيد الافتتاحي بالعملة الأساسية", opening])
+    sheet.append([])
+    sheet.append(["التاريخ", "رقم القيد", "المرجع", "البيان", "الحساب", "العملة الأصلية", "مدين أصلي", "دائن أصلي", "مدين أساسي", "دائن أساسي", "الحركة الأساسية", "الرصيد الأساسي"])
+    for row in rows:
+        sheet.append([row["date"].isoformat(), row["entry_number"], row["reference"], row["description"], row["account"], row["currency"], row["debit"], row["credit"], row["base_debit"], row["base_credit"], row["movement"], row["balance"]])
+    sheet.append(["", "", "", "", "", "", "", "", "", "", "الرصيد الختامي", closing])
+    for column, width in {"A":14,"B":14,"C":22,"D":34,"E":28,"F":14,"G":16,"H":16,"I":16,"J":16,"K":18,"L":18}.items():
+        sheet.column_dimensions[column].width = width
+    output = BytesIO()
+    workbook.save(output)
+    response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response["Content-Disposition"] = f'attachment; filename="FINORA-party-{party.pk}-statement.xlsx"'
+    return response
+
+
+@login_required
+def party_statement_export_word(request, company_id, party_id):
+    company, _can_edit = _scope(request, company_id)
+    party = get_object_or_404(Party, pk=party_id, company=company)
+    try:
+        start_raw, end_raw = request.GET.get("from", "").strip(), request.GET.get("to", "").strip()
+        start_date = date.fromisoformat(start_raw) if start_raw else None
+        end_date = date.fromisoformat(end_raw) if end_raw else None
+        if start_date and end_date and end_date < start_date:
+            raise ValueError
+    except ValueError:
+        return HttpResponse("نطاق التاريخ غير صالح.", status=400)
+    opening, rows, closing = _party_statement_data(company, party, start_date, end_date)
+    document = Document()
+    document.add_heading("FINORA — كشف حساب الطرف", 0)
+    document.add_paragraph(f"الشركة: {company.name}")
+    document.add_paragraph(f"الطرف: {party.name} ({party.get_kind_display()})")
+    document.add_paragraph(f"العملة الأساسية: {company.base_currency}")
+    document.add_paragraph(f"الرصيد الافتتاحي: {opening}")
+    table = document.add_table(rows=1, cols=8)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    headers = ["التاريخ", "القيد", "المرجع", "البيان", "العملة", "مدين أساسي", "دائن أساسي", "الرصيد"]
+    for cell, label in zip(table.rows[0].cells, headers):
+        cell.text = label
+    for row in rows:
+        cells = table.add_row().cells
+        values = [row["date"].isoformat(), str(row["entry_number"] or ""), row["reference"], row["description"], row["currency"], str(row["base_debit"]), str(row["base_credit"]), str(row["balance"])]
+        for cell, value in zip(cells, values):
+            cell.text = value
+    document.add_paragraph(f"الرصيد الختامي: {closing} {company.base_currency}")
+    output = BytesIO()
+    document.save(output)
+    response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    response["Content-Disposition"] = f'attachment; filename="FINORA-party-{party.pk}-statement.docx"'
+    return response
