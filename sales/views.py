@@ -15,6 +15,7 @@ from audit.models import AuditLog
 from .models import InvoiceAccountingProfile, DraftNote
 from .models import Invoice, InvoiceLine, Payment
 from .services import post_invoice_to_journal, post_payment_to_journal
+from treasury.models import TreasuryAccount
 from openpyxl import Workbook
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -154,8 +155,16 @@ def invoice_detail(request, company_id, invoice_id):
                     return HttpResponseForbidden("لا تملك صلاحية تسجيل الدفعة.")
                 with transaction.atomic():
                     locked_invoice = Invoice.objects.select_for_update().get(pk=invoice.pk, company=company)
+                    treasury_account = TreasuryAccount.objects.filter(
+                        pk=request.POST.get("treasury_account"),
+                        company=company, currency=locked_invoice.currency,
+                        is_active=True,
+                    ).first()
+                    if treasury_account is None:
+                        raise ValidationError("اختر حساب صندوق أو بنك نشطاً تابعاً للشركة وبعملة الفاتورة.")
                     payment = Payment(
-                        invoice=locked_invoice, payment_date=request.POST.get("payment_date", ""),
+                        invoice=locked_invoice, treasury_account=treasury_account,
+                        payment_date=request.POST.get("payment_date", ""),
                         amount=Decimal(request.POST.get("amount", "")),
                         reference=request.POST.get("reference", "").strip(),
                         notes=request.POST.get("payment_notes", "").strip(),
@@ -174,6 +183,9 @@ def invoice_detail(request, company_id, invoice_id):
         "payments": invoice.payments.all(), "editable": editable, "can_edit": can_edit,
         "can_pay": can_edit and invoice.status == Invoice.Status.ISSUED and invoice.balance_due > 0,
         "today": date.today().isoformat(),
+        "treasury_accounts": TreasuryAccount.objects.filter(
+            company=company, currency=invoice.currency, is_active=True
+        ).select_related("currency").order_by("kind", "name"),
     })
 
 
