@@ -269,7 +269,7 @@ def transfer_post(request, company_id, transfer_id):
 @transaction.atomic
 def statement_create(request, company_id):
     import csv
-    from io import TextIOWrapper
+    from io import StringIO
     company, membership = _scope(request, company_id)
     if not _can_edit(request, membership):
         return HttpResponseForbidden("صلاحية العرض فقط.")
@@ -294,8 +294,8 @@ def statement_create(request, company_id):
             if upload:
                 filename = upload.name.lower()
                 if filename.endswith(".csv"):
-                    wrapper = TextIOWrapper(upload.file, encoding="utf-8-sig", newline="")
-                    rows = list(csv.DictReader(wrapper))
+                    csv_text = upload.read().decode("utf-8-sig")
+                    rows = list(csv.DictReader(StringIO(csv_text)))
                 elif filename.endswith(".xlsx"):
                     from openpyxl import load_workbook
                     workbook = load_workbook(upload, read_only=True, data_only=True)
