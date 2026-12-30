@@ -79,6 +79,23 @@ def reconciliation_differences(statement):
     )
     statement_total = statement.lines.exclude(status=BankStatementLine.Status.IGNORED).aggregate(total=Sum("amount"))["total"] or Decimal("0")
     calculated_closing = statement.opening_balance + statement_total
+
+    # Compare balances with posted ledger movements in the treasury account currency.
+    ledger_lines = statement.treasury_account.gl_account.journal_lines.filter(
+        entry__company=statement.company,
+        entry__status="posted",
+        currency=statement.currency,
+    )
+    opening_total = ledger_lines.filter(
+        entry__entry_date__lt=statement.period_start,
+    ).aggregate(debit=Sum("debit"), credit=Sum("credit"))
+    period_total = ledger_lines.filter(
+        entry__entry_date__gte=statement.period_start,
+        entry__entry_date__lte=statement.period_end,
+    ).aggregate(debit=Sum("debit"), credit=Sum("credit"))
+    ledger_opening_balance = (opening_total["debit"] or Decimal("0")) - (opening_total["credit"] or Decimal("0"))
+    period_net = (period_total["debit"] or Decimal("0")) - (period_total["credit"] or Decimal("0"))
+    ledger_closing_balance = ledger_opening_balance + period_net
     return {
         "unmatched_statement_lines": statement.lines.filter(status=BankStatementLine.Status.UNMATCHED).count(),
         "ignored_statement_lines": statement.lines.filter(status=BankStatementLine.Status.IGNORED).count(),
@@ -86,6 +103,10 @@ def reconciliation_differences(statement):
         "unmatched_transfers": unmatched_transfers.count(),
         "calculated_closing_balance": calculated_closing,
         "closing_balance_difference": statement.closing_balance - calculated_closing,
+        "ledger_opening_balance": ledger_opening_balance,
+        "opening_balance_difference": statement.opening_balance - ledger_opening_balance,
+        "ledger_closing_balance": ledger_closing_balance,
+        "ledger_closing_difference": statement.closing_balance - ledger_closing_balance,
     }
 
 
@@ -106,6 +127,10 @@ def complete_reconciliation(statement_id, user):
         blockers.append(f"{differences['unmatched_transfers']} تحويل داخلي غير مطابق")
     if differences["closing_balance_difference"] != 0:
         blockers.append("رصيد الإقفال لا يساوي رصيد الافتتاح مضافاً إليه صافي حركات الكشف")
+    if differences["opening_balance_difference"] != 0:
+        blockers.append("رصيد افتتاح الكشف لا يطابق رصيد دفتر الأستاذ قبل بداية الفترة")
+    if differences["ledger_closing_difference"] != 0:
+        blockers.append("رصيد إقفال الكشف لا يطابق رصيد دفتر الأستاذ في نهاية الفترة")
     if blockers:
         raise ValidationError("لا يمكن إكمال المطابقة: " + "؛ ".join(blockers) + ".")
     statement.status = BankStatement.Status.RECONCILED
