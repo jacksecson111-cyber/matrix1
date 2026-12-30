@@ -125,6 +125,7 @@ def invoice_detail(request, company_id, invoice_id):
                     unit_price=Decimal(request.POST.get("unit_price", "")),
                     discount_amount=Decimal(request.POST.get("discount_amount") or "0"),
                     tax_rate=Decimal(request.POST.get("tax_rate") or "0"),
+                    tax_recoverable=(request.POST.get("tax_recoverable") == "on") if invoice.kind == Invoice.Kind.PURCHASE else True,
                     item=stock_items.filter(pk=request.POST.get("item")).first() if request.POST.get("item") else None,
                     warehouse=active_warehouses.filter(pk=request.POST.get("warehouse")).first() if request.POST.get("warehouse") else None,
                 )
