@@ -6,6 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError
+from django.db.models import Q, Sum
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
@@ -38,7 +39,18 @@ def _can_edit(request, membership):
 @login_required
 def treasury_home(request, company_id):
     company, membership = _scope(request, company_id)
-    accounts = TreasuryAccount.objects.filter(company=company).select_related("gl_account", "currency", "branch")
+    accounts = TreasuryAccount.objects.filter(company=company).select_related("gl_account", "currency", "branch").annotate(
+        ledger_debit=Sum("gl_account__journal_lines__base_debit", filter=Q(
+            gl_account__journal_lines__entry__company=company,
+            gl_account__journal_lines__entry__status="posted",
+        )),
+        ledger_credit=Sum("gl_account__journal_lines__base_credit", filter=Q(
+            gl_account__journal_lines__entry__company=company,
+            gl_account__journal_lines__entry__status="posted",
+        )),
+    )
+    for treasury_account in accounts:
+        treasury_account.base_balance = (treasury_account.ledger_debit or Decimal("0")) - (treasury_account.ledger_credit or Decimal("0"))
     transactions = CashTransaction.objects.filter(company=company).select_related(
         "treasury_account", "treasury_account__currency", "counterpart_account", "party", "created_by"
     )[:100]
