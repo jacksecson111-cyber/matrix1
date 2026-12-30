@@ -200,3 +200,44 @@ class InvoiceJournalPostingTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(InvoiceAccountingProfile.objects.get(company=self.company).receivable_account_id, self.ar.pk)
+
+
+class InvoicePrintAccessTests(TestCase):
+    def setUp(self):
+        self.company = Company.objects.create(code="PRINT-A", name="Print Company", country="IT", base_currency="EUR", timezone="Europe/Rome")
+        self.other = Company.objects.create(code="PRINT-B", name="Other Company", country="BE", base_currency="EUR", timezone="Europe/Brussels")
+        self.eur = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        CompanyCurrency.objects.create(company=self.company, currency=self.eur, is_enabled=True, is_default=True)
+        CompanyCurrency.objects.create(company=self.other, currency=self.eur, is_enabled=True, is_default=True)
+        self.party = Party.objects.create(company=self.company, code="P-1", name="عميل الطباعة", kind=Party.Kind.CUSTOMER)
+        self.invoice = Invoice.objects.create(
+            company=self.company, party=self.party, currency=self.eur,
+            kind=Invoice.Kind.SALES, number=7, issue_date=date(2026, 12, 1),
+            notes="ملاحظة اختبار الطباعة",
+        )
+        InvoiceLine.objects.create(
+            invoice=self.invoice, description="خدمة محاسبية",
+            quantity=Decimal("2"), unit_price=Decimal("25"),
+        )
+        self.user = get_user_model().objects.create_user(username="invoice-print-user", password="not-used-test-password")
+
+    def test_company_member_can_open_print_document_with_invoice_totals(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        self.client.force_login(self.user)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/{self.invoice.pk}/print/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "عميل الطباعة")
+        self.assertContains(response, "خدمة محاسبية")
+        self.assertContains(response, "50.0000")
+        self.assertContains(response, "window.print()")
+
+    def test_member_cannot_print_an_invoice_from_another_company(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        foreign_party = Party.objects.create(company=self.other, code="P-2", name="Foreign", kind=Party.Kind.CUSTOMER)
+        foreign_invoice = Invoice.objects.create(
+            company=self.other, party=foreign_party, currency=self.eur,
+            kind=Invoice.Kind.SALES, number=1, issue_date=date(2026, 12, 1),
+        )
+        self.client.force_login(self.user)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/{foreign_invoice.pk}/print/")
+        self.assertEqual(response.status_code, 404)
