@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry
-from .services import post_invoice_to_journal
+from .services import post_invoice_to_journal, post_payment_to_journal
 from core.models import Company
 from parties.models import Party
 from currencies.models import Currency, CompanyCurrency
@@ -77,10 +77,11 @@ class InvoiceJournalPostingTests(TestCase):
         self.expense = Account.objects.create(company=self.company, code="5100", name="Purchases", account_type="expense")
         self.output_tax = Account.objects.create(company=self.company, code="2200", name="Output VAT", account_type="liability")
         self.input_tax = Account.objects.create(company=self.company, code="1200", name="Input VAT", account_type="asset")
+        self.cash = Account.objects.create(company=self.company, code="1000", name="Cash", account_type="asset")
         InvoiceAccountingProfile.objects.create(
             company=self.company, receivable_account=self.ar, payable_account=self.ap,
             sales_revenue_account=self.revenue, purchase_expense_account=self.expense,
-            output_tax_account=self.output_tax, input_tax_account=self.input_tax,
+            output_tax_account=self.output_tax, input_tax_account=self.input_tax, cash_account=self.cash,
         )
         self.year = FiscalYear.objects.create(company=self.company, code="2026", name="2026", start_date=date(2026,1,1), end_date=date(2026,12,31))
         self.period = AccountingPeriod.objects.create(fiscal_year=self.year, period_number=1, name="January", start_date=date(2026,1,1), end_date=date(2026,1,31))
@@ -110,3 +111,29 @@ class InvoiceJournalPostingTests(TestCase):
         with self.assertRaises(ValidationError):
             post_invoice_to_journal(invoice.pk, self.user)
         self.assertFalse(JournalEntry.objects.filter(company=self.company, reference=f"FINORA-INVOICE-{invoice.pk}").exists())
+
+
+    def test_payment_posts_balanced_cash_and_receivable_journal_once(self):
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, number=2, issue_date=date(2026,1,5))
+        InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=Decimal("100"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        post_invoice_to_journal(invoice.pk, self.user)
+        payment = Payment.objects.create(invoice=invoice, payment_date=date(2026,1,8), amount=Decimal("40"))
+        entry = post_payment_to_journal(payment.pk, self.user)
+        self.assertEqual(entry.status, JournalEntry.Status.POSTED)
+        lines = list(entry.lines.all())
+        self.assertEqual(sum((line.base_debit for line in lines), Decimal("0")), Decimal("40.0000"))
+        self.assertEqual(sum((line.base_credit for line in lines), Decimal("0")), Decimal("40.0000"))
+        self.assertEqual(post_payment_to_journal(payment.pk, self.user).pk, entry.pk)
+
+    def test_payment_cannot_post_before_invoice_journal(self):
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, issue_date=date(2026,1,5))
+        InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=Decimal("100"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        payment = Payment.objects.create(invoice=invoice, payment_date=date(2026,1,8), amount=Decimal("40"))
+        with self.assertRaises(ValidationError):
+            post_payment_to_journal(payment.pk, self.user)
