@@ -209,6 +209,26 @@ class InvoiceJournalPostingTests(TestCase):
         self.assertEqual(InvoiceAccountingProfile.objects.get(company=self.company).receivable_account_id, self.ar.pk)
 
 
+    def test_customer_statement_uses_posted_party_lines_and_company_scope(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, number=77, issue_date=date(2026,1,5))
+        InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=Decimal("100"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        post_invoice_to_journal(invoice.pk, self.user)
+        payment = Payment.objects.create(invoice=invoice, payment_date=date(2026,1,8), amount=Decimal("40"))
+        post_payment_to_journal(payment.pk, self.user)
+        self.client.force_login(self.user)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/parties/{self.party.pk}/statement/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Customer")
+        self.assertContains(response, "60.0000")
+        foreign_party = Party.objects.create(company=Company.objects.create(code="POST-B", name="Other", country="IT", base_currency="EUR", timezone="Europe/Rome"), code="C-FOREIGN", name="Foreign Party", kind=Party.Kind.CUSTOMER)
+        foreign_response = self.client.get(f"/companies/{self.company.pk}/sales/parties/{foreign_party.pk}/statement/")
+        self.assertEqual(foreign_response.status_code, 404)
+
+
 class InvoicePrintAccessTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(code="PRINT-A", name="Print Company", country="IT", base_currency="EUR", timezone="Europe/Rome")
@@ -355,21 +375,3 @@ class InvoicePrintAccessTests(TestCase):
         self.assertContains(response, "EUR")
         self.assertNotContains(response, str(later_invoice.number))
 
-    def test_customer_statement_uses_posted_party_lines_and_company_scope(self):
-        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
-        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, number=77, issue_date=date(2026,1,5))
-        InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=Decimal("100"))
-        invoice.refresh_from_db()
-        invoice.status = Invoice.Status.ISSUED
-        invoice.save()
-        post_invoice_to_journal(invoice.pk, self.user)
-        payment = Payment.objects.create(invoice=invoice, payment_date=date(2026,1,8), amount=Decimal("40"))
-        post_payment_to_journal(payment.pk, self.user)
-        self.client.force_login(self.user)
-        response = self.client.get(f"/companies/{self.company.pk}/sales/parties/{self.party.pk}/statement/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Customer")
-        self.assertContains(response, "60.0000")
-        foreign_party = Party.objects.create(company=Company.objects.create(code="POST-B", name="Other", country="IT", base_currency="EUR", timezone="Europe/Rome"), code="C-FOREIGN", name="Foreign Party", kind=Party.Kind.CUSTOMER)
-        foreign_response = self.client.get(f"/companies/{self.company.pk}/sales/parties/{foreign_party.pk}/statement/")
-        self.assertEqual(foreign_response.status_code, 404)
