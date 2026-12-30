@@ -1,5 +1,6 @@
 from calendar import monthrange
 from datetime import date
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
@@ -58,8 +59,15 @@ def company_create(request):
         country = request.POST.get("country", "").strip().upper()
         base_currency = currencies.filter(code=request.POST.get("base_currency", "").strip().upper()).first()
         timezone_name = request.POST.get("timezone", "").strip()
-        if not code or not name or len(country) != 2 or not base_currency or not timezone_name:
-            messages.error(request, "أكمل جميع الحقول واختر عملة أساسية صحيحة.")
+        timezone_valid = False
+        if timezone_name:
+            try:
+                ZoneInfo(timezone_name)
+                timezone_valid = True
+            except (ZoneInfoNotFoundError, ValueError):
+                timezone_valid = False
+        if not code or not name or len(country) != 2 or not country.isalpha() or not base_currency or not timezone_valid:
+            messages.error(request, "تحقق من رمز الشركة والاسم والدولة والعملة والمنطقة الزمنية. استخدم رمز دولة من حرفين ومنطقة زمنية صحيحة مثل Europe/Rome.")
         else:
             try:
                 with transaction.atomic():
