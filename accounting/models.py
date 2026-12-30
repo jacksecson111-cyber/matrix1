@@ -169,6 +169,7 @@ class JournalEntry(models.Model):
 class JournalLine(models.Model):
     entry = models.ForeignKey(JournalEntry, on_delete=models.PROTECT, related_name="lines")
     account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="journal_lines")
+    party = models.ForeignKey("parties.Party", on_delete=models.PROTECT, null=True, blank=True, related_name="journal_lines")
     currency = models.ForeignKey("currencies.Currency", on_delete=models.PROTECT, null=True, blank=True, related_name="journal_lines")
     exchange_rate = models.DecimalField(max_digits=24, decimal_places=10, default=1)
     debit = models.DecimalField(max_digits=24, decimal_places=4, default=0)
@@ -210,6 +211,8 @@ class JournalLine(models.Model):
                 errors["account"] = "لا يمكن استخدام حساب تابع لشركة أخرى."
             elif self.account.is_group or not self.account.allow_entries:
                 errors["account"] = "الحساب التجميعي أو غير القابل للقيود لا يقبل التسجيل."
+        if self.party_id and self.entry_id and self.party.company_id != self.entry.company_id:
+            errors["party"] = "لا يمكن ربط سطر القيد بطرف تابع لشركة أخرى."
         if self.currency_id and not self.currency.is_active:
             errors["currency"] = "العملة غير نشطة."
         if self.entry_id and self.currency_id and self.currency.code != self.entry.company.base_currency:
