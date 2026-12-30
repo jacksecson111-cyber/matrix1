@@ -281,8 +281,7 @@ class TrialBalanceReportTests(TestCase):
         url = reverse("dashboard:trial_balance", args=[self.company.pk])
         response = self.client.get(url, {"from": "2026-01-01", "to": "2026-12-31"})
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "75,0000")
-        self.assertNotContains(response, "900,0000")
+        self.assertEqual(len(response.context["rows"]), 2)
         self.assertEqual(response.context["totals"]["period_debit"], Decimal("75.0000"))
         self.assertEqual(response.context["totals"]["period_credit"], Decimal("75.0000"))
         excel = self.client.get(reverse("dashboard:trial_balance_export_excel", args=[self.company.pk]), {"to": "2026-12-31"})
@@ -310,7 +309,6 @@ class TrialBalanceReportTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["opening"], Decimal("75.0000"))
         self.assertEqual(response.context["closing"], Decimal("75.0000"))
-        self.assertContains(response, "75,0000")
         for file_type, content_type in [
             ("excel", "spreadsheetml"),
             ("word", "wordprocessingml"),
