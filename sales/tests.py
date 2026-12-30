@@ -5,7 +5,7 @@ from django.test import TestCase
 from django.contrib.auth import get_user_model
 from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry
 from .services import post_invoice_to_journal, post_payment_to_journal
-from core.models import Company
+from core.models import Company, CompanyMembership
 from parties.models import Party
 from currencies.models import Currency, CompanyCurrency
 from .models import Invoice, InvoiceLine, Payment, InvoiceAccountingProfile
@@ -137,3 +137,40 @@ class InvoiceJournalPostingTests(TestCase):
         payment = Payment.objects.create(invoice=invoice, payment_date=date(2026,1,8), amount=Decimal("40"))
         with self.assertRaises(ValidationError):
             post_payment_to_journal(payment.pk, self.user)
+
+
+    def test_owner_can_save_company_invoice_account_mappings(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.OWNER)
+        self.client.force_login(self.user)
+        response = self.client.post(
+            f"/companies/{self.company.pk}/sales/accounting-settings/",
+            {
+                "receivable_account": self.ar.pk,
+                "payable_account": self.ap.pk,
+                "sales_revenue_account": self.revenue.pk,
+                "purchase_expense_account": self.expense.pk,
+                "output_tax_account": self.output_tax.pk,
+                "input_tax_account": self.input_tax.pk,
+                "cash_account": self.cash.pk,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        profile = InvoiceAccountingProfile.objects.get(company=self.company)
+        self.assertEqual(profile.receivable_account_id, self.ar.pk)
+        self.assertEqual(profile.cash_account_id, self.cash.pk)
+
+    def test_viewer_cannot_change_company_invoice_account_mappings(self):
+        viewer = get_user_model().objects.create_user(username="posting-viewer", password="not-used-test-password")
+        CompanyMembership.objects.create(company=self.company, user=viewer, role=CompanyMembership.VIEWER)
+        self.client.force_login(viewer)
+        response = self.client.post(
+            f"/companies/{self.company.pk}/sales/accounting-settings/",
+            {
+                "receivable_account": self.ar.pk,
+                "payable_account": self.ap.pk,
+                "sales_revenue_account": self.revenue.pk,
+                "purchase_expense_account": self.expense.pk,
+            },
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(InvoiceAccountingProfile.objects.filter(company=self.company).exists())
