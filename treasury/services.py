@@ -17,6 +17,7 @@ def post_cash_transaction(transaction_id, user):
         if movement.journal_entry_id and movement.journal_entry.status == JournalEntry.Status.POSTED:
             return movement.journal_entry
         raise ValidationError("حالة حركة الخزينة غير صالحة للترحيل.")
+    movement.full_clean()
     if not movement.treasury_account.is_active:
         raise ValidationError("حساب الصندوق أو البنك غير نشط.")
     year = FiscalYear.objects.filter(
