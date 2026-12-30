@@ -53,6 +53,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;ove
 <a class="side-link {% if '/reports/trial-balance/' in request.path %}active{% endif %}" href="{% url 'dashboard:trial_balance' company.id %}"><span class="side-icon">▥</span>ميزان المراجعة</a>
 <a class="side-link {% if '/reports/general-ledger/' in request.path %}active{% endif %}" href="{% url 'dashboard:general_ledger' company.id %}"><span class="side-icon">▤</span>دفتر الأستاذ</a>
 <a class="side-link {% if '/reports/income-statement/' in request.path %}active{% endif %}" href="{% url 'dashboard:income_statement' company.id %}"><span class="side-icon">▧</span>الأرباح والخسائر</a>
+<a class="side-link {% if '/reports/balance-sheet/' in request.path %}active{% endif %}" href="{% url 'dashboard:balance_sheet' company.id %}"><span class="side-icon">▦</span>الميزانية العمومية</a>
 <a class="side-link {% if '/sales/' in request.path %}active{% endif %}" href="{% url 'sales:invoice_list' company.id %}"><span class="side-icon">▧</span>المبيعات والمشتريات</a>
 <a class="side-link {% if 'accounting-settings/' in request.path %}active{% endif %}" href="{% url 'sales:invoice_accounting_settings' company.id %}"><span class="side-icon">⚙</span>ربط حسابات الفواتير</a>
 <a class="side-link {% if '/sales/notes/' in request.path %}active{% endif %}" href="{% url 'sales:draft_notes' company.id %}"><span class="side-icon">✎</span>مسودات الملاحظات</a>
