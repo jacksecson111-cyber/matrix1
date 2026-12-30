@@ -282,6 +282,11 @@ class TreasuryWorkflowTests(TestCase):
         dest_line = BankStatementLine.objects.create(statement=dest_statement, line_date=date(2026, 1, 20), amount=Decimal("30"))
         match_statement_line(source_line.pk, self.owner, transfer_id=transfer.pk)
         match_statement_line(dest_line.pk, self.owner, transfer_id=transfer.pk)
+        duplicate_line = BankStatementLine.objects.create(
+            statement=source_statement, line_date=date(2026, 1, 21), amount=Decimal("-30"),
+        )
+        with self.assertRaises(ValidationError):
+            match_statement_line(duplicate_line.pk, self.owner, transfer_id=transfer.pk)
 
 
     def test_statement_csv_upload_creates_company_scoped_statement_and_lines(self):
