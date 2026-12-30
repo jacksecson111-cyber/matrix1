@@ -92,3 +92,73 @@ def post_invoice_to_journal(invoice_id, user):
         raise ValidationError("نوع الفاتورة غير مدعوم للترحيل.")
 
     return post_journal_entry(entry.pk, user)
+
+
+@transaction.atomic
+def post_payment_to_journal(payment_id, user):
+    """Post one immutable invoice payment as a balanced cash/bank journal."""
+    from .models import Payment
+
+    payment = Payment.objects.select_for_update().select_related(
+        "invoice__company", "invoice__currency", "invoice__party"
+    ).get(pk=payment_id)
+    invoice = payment.invoice
+    if invoice.status != Invoice.Status.ISSUED:
+        raise ValidationError("لا يمكن ترحيل دفعة لفاتورة غير معتمدة.")
+    invoice_reference = f"FINORA-INVOICE-{invoice.pk}"
+    invoice_entry = JournalEntry.objects.filter(
+        company=invoice.company, reference=invoice_reference,
+        status=JournalEntry.Status.POSTED,
+    ).first()
+    if invoice_entry is None:
+        raise ValidationError("يجب ترحيل الفاتورة الأصلية إلى دفتر اليومية قبل ترحيل دفعاتها.")
+
+    reference = f"FINORA-PAYMENT-{payment.pk}"
+    existing = JournalEntry.objects.filter(company=invoice.company, reference=reference).first()
+    if existing:
+        if existing.status == JournalEntry.Status.POSTED:
+            return existing
+        raise ValidationError("يوجد قيد سابق غير مرحّل لهذه الدفعة؛ راجعه قبل المتابعة.")
+
+    profile = InvoiceAccountingProfile.objects.filter(company=invoice.company).first()
+    if profile is None or profile.cash_account_id is None:
+        raise ValidationError("حدد حساب الصندوق في إعدادات ربط حسابات الفواتير أولاً.")
+    profile.full_clean()
+
+    fiscal_year = FiscalYear.objects.filter(
+        company=invoice.company, status=FiscalYear.Status.OPEN,
+        start_date__lte=payment.payment_date, end_date__gte=payment.payment_date,
+    ).first()
+    if fiscal_year is None:
+        raise ValidationError("لا توجد سنة مالية مفتوحة تشمل تاريخ الدفعة.")
+    period = AccountingPeriod.objects.filter(
+        fiscal_year=fiscal_year, status=AccountingPeriod.Status.OPEN,
+        start_date__lte=payment.payment_date, end_date__gte=payment.payment_date,
+    ).first()
+    if period is None:
+        raise ValidationError("لا توجد فترة محاسبية مفتوحة تشمل تاريخ الدفعة.")
+
+    entry = JournalEntry(
+        company=invoice.company, fiscal_year=fiscal_year, period=period,
+        entry_date=payment.payment_date, reference=reference,
+        description=f"ترحيل دفعة فاتورة {invoice.number or invoice.pk} — {payment.reference or payment.pk}",
+    )
+    entry.full_clean()
+    entry.save()
+
+    if invoice.kind == Invoice.Kind.SALES:
+        add_journal_line(entry.pk, profile.cash_account_id,
+                         debit=payment.amount, currency_id=invoice.currency_id,
+                         description="قبض من العميل")
+        add_journal_line(entry.pk, profile.receivable_account_id,
+                         credit=payment.amount, currency_id=invoice.currency_id,
+                         description="تخفيض ذمم العميل")
+    else:
+        add_journal_line(entry.pk, profile.payable_account_id,
+                         debit=payment.amount, currency_id=invoice.currency_id,
+                         description="تخفيض ذمم المورد")
+        add_journal_line(entry.pk, profile.cash_account_id,
+                         credit=payment.amount, currency_id=invoice.currency_id,
+                         description="صرف للمورد")
+
+    return post_journal_entry(entry.pk, user)
