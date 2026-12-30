@@ -53,7 +53,7 @@ class BankStatement(models.Model):
         return super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        if self.status == self.Status.RECONCILED:
+        if type(self).objects.filter(pk=self.pk, status=self.Status.RECONCILED).exists():
             raise ValidationError("لا يمكن حذف كشف مطابقة مكتمل.")
         return super().delete(*args, **kwargs)
 
@@ -115,10 +115,12 @@ class BankStatementLine(models.Model):
                 errors["matched_transfer"] = "يجب أن يطابق التحويل المرحّل مبلغ واتجاه سطر الكشف."
         if self.statement_id and self.statement.status != BankStatement.Status.DRAFT:
             errors["statement"] = "لا يمكن تعديل سطور كشف تمت مطابقته."
-        if self.status == self.Status.IGNORED and not self.ignore_reason.strip():
-            errors["ignore_reason"] = "اذكر سبب استبعاد سطر الكشف."
-        if self.status == self.Status.MATCHED and not (self.matched_transaction_id or self.matched_transfer_id):
-            errors["status"] = "حدد الحركة أو التحويل المطابق."
+        if self.status == self.Status.UNMATCHED and (self.matched_transaction_id or self.matched_transfer_id or self.ignore_reason.strip()):
+            errors["status"] = "السطر غير المطابق لا يحمل ربطاً أو سبب استبعاد."
+        if self.status == self.Status.IGNORED and (not self.ignore_reason.strip() or self.matched_transaction_id or self.matched_transfer_id):
+            errors["ignore_reason"] = "اذكر سبب الاستبعاد دون ربط السطر بحركة."
+        if self.status == self.Status.MATCHED and bool(self.matched_transaction_id) == bool(self.matched_transfer_id):
+            errors["status"] = "يجب تحديد حركة واحدة فقط للسطر المطابق."
         if errors:
             raise ValidationError(errors)
 
@@ -131,6 +133,6 @@ class BankStatementLine(models.Model):
         return super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        if self.statement.status == BankStatement.Status.RECONCILED:
+        if BankStatement.objects.filter(pk=self.statement_id, status=BankStatement.Status.RECONCILED).exists():
             raise ValidationError("لا يمكن حذف سطر من كشف مطابقة مكتمل.")
         return super().delete(*args, **kwargs)
