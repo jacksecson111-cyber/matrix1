@@ -297,8 +297,8 @@ def invoice_export_excel(request, company_id):
         sheet.append([
             invoice.number or f"مسودة #{invoice.pk}", invoice.get_kind_display(),
             invoice.get_status_display(), invoice.party.name, invoice.issue_date,
-            invoice.due_date, invoice.currency.code, float(invoice.grand_total),
-            float(invoice.paid_total), float(invoice.balance_due),
+            invoice.due_date, invoice.currency.code, invoice.grand_total,
+            invoice.paid_total, invoice.balance_due,
         ])
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
@@ -460,3 +460,54 @@ def draft_note_detail(request, company_id, note_id):
     return render(request, "sales/draft_note_detail.html", {
         "company": company, "note": note, "is_draft": note.status == DraftNote.Status.DRAFT,
     })
+
+
+@login_required
+def invoice_export_single_excel(request, company_id, invoice_id):
+    company, _can_edit = _scope(request, company_id)
+    invoice = get_object_or_404(
+        Invoice.objects.select_related("party", "currency").prefetch_related("lines", "payments"),
+        pk=invoice_id, company=company,
+    )
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "الفاتورة"
+    sheet.sheet_view.rightToLeft = True
+    sheet.append(["الشركة", company.name])
+    sheet.append(["رقم الفاتورة", invoice.number or f"مسودة #{invoice.pk}"])
+    sheet.append(["النوع", invoice.get_kind_display()])
+    sheet.append(["الحالة", invoice.get_status_display()])
+    sheet.append(["الطرف", invoice.party.name])
+    sheet.append(["تاريخ الفاتورة", invoice.issue_date.isoformat()])
+    sheet.append(["تاريخ الاستحقاق", invoice.due_date.isoformat() if invoice.due_date else ""])
+    sheet.append(["العملة", invoice.currency.code])
+    sheet.append(["سعر الصرف المثبت", invoice.exchange_rate])
+    sheet.append([])
+    sheet.append(["الوصف", "الكمية", "سعر الوحدة", "الخصم", "نسبة الضريبة", "قيمة الضريبة", "الإجمالي"])
+    for line in invoice.lines.all().order_by("pk"):
+        sheet.append([line.description, line.quantity, line.unit_price, line.discount_amount, line.tax_rate, line.tax_amount, line.line_total])
+    sheet.append([])
+    sheet.append(["المجموع", invoice.subtotal])
+    sheet.append(["إجمالي الخصم", invoice.discount_total])
+    sheet.append(["إجمالي الضريبة", invoice.tax_total])
+    sheet.append(["الإجمالي النهائي", invoice.grand_total])
+    sheet.append(["المدفوع", invoice.paid_total])
+    sheet.append(["الرصيد المتبقي", invoice.balance_due])
+    sheet.column_dimensions["A"].width = 32
+    for column in "BCDEFG":
+        sheet.column_dimensions[column].width = 18
+    payments = workbook.create_sheet("الدفعات")
+    payments.sheet_view.rightToLeft = True
+    payments.append(["التاريخ", "المبلغ", "المرجع", "الملاحظات"])
+    for payment in invoice.payments.all().order_by("payment_date", "pk"):
+        payments.append([payment.payment_date.isoformat(), payment.amount, payment.reference, payment.notes])
+    for column, width in {"A": 18, "B": 20, "C": 24, "D": 40}.items():
+        payments.column_dimensions[column].width = width
+    output = BytesIO()
+    workbook.save(output)
+    response = HttpResponse(
+        output.getvalue(),
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+    response["Content-Disposition"] = f'attachment; filename="FINORA-invoice-{invoice.pk}.xlsx"'
+    return response
