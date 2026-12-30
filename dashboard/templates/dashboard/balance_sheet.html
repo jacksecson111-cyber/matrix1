@@ -1,0 +1,19 @@
+{% extends "dashboard/base.html" %}
+{% block title %}الميزانية العمومية · {{ company.name }} · FINORA{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>الميزانية العمومية</h1><p class="muted">{{ company.name }} · كما في {{ to_date }} · {{ company.base_currency }}</p></div>
+<div class="actions"><a class="btn secondary" href="{% url 'dashboard:balance_sheet_export' company.id 'excel' %}?to={{ to_date }}">تصدير Excel</a><a class="btn secondary" href="{% url 'dashboard:balance_sheet_export' company.id 'word' %}?to={{ to_date }}">تصدير Word</a></div></div>
+<div class="card"><form method="get" class="form-grid"><div><label>كما في تاريخ</label><input type="date" name="to" value="{{ to_date }}" required></div><div style="align-self:end"><button type="submit">عرض الميزانية</button></div></form></div>
+<div class="grid">
+<div class="card"><span class="muted">إجمالي الأصول</span><h2>{{ total_assets }} {{ company.base_currency }}</h2></div>
+<div class="card"><span class="muted">إجمالي الخصوم</span><h2>{{ total_liabilities }} {{ company.base_currency }}</h2></div>
+<div class="card"><span class="muted">حقوق الملكية المسجلة</span><h2>{{ total_equity }} {{ company.base_currency }}</h2></div>
+<div class="card"><span class="muted">صافي الربح / (الخسارة) المتراكم</span><h2>{{ net_profit }} {{ company.base_currency }}</h2></div>
+</div>
+<div class="grid">
+<div class="card" style="overflow:auto"><h2>الأصول</h2><table><thead><tr><th>رمز الحساب</th><th>الحساب</th><th>الرصيد</th></tr></thead><tbody>{% for row in assets %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.amount }}</td></tr>{% empty %}<tr><td colspan="3">لا توجد أرصدة أصول.</td></tr>{% endfor %}<tr><th colspan="2">الإجمالي</th><th>{{ total_assets }}</th></tr></tbody></table></div>
+<div class="card" style="overflow:auto"><h2>الخصوم</h2><table><thead><tr><th>رمز الحساب</th><th>الحساب</th><th>الرصيد</th></tr></thead><tbody>{% for row in liabilities %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.amount }}</td></tr>{% empty %}<tr><td colspan="3">لا توجد أرصدة خصوم.</td></tr>{% endfor %}<tr><th colspan="2">الإجمالي</th><th>{{ total_liabilities }}</th></tr></tbody></table></div>
+<div class="card" style="overflow:auto"><h2>حقوق الملكية</h2><table><thead><tr><th>رمز الحساب</th><th>الحساب</th><th>الرصيد</th></tr></thead><tbody>{% for row in equity %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.amount }}</td></tr>{% empty %}<tr><td colspan="3">لا توجد أرصدة حقوق ملكية مسجلة.</td></tr>{% endfor %}<tr><th colspan="2">الإجمالي</th><th>{{ total_equity }}</th></tr></tbody></table><p>صافي الربح / (الخسارة) المتراكم: {{ net_profit }}</p></div>
+</div>
+<div class="card" style="margin-top:18px"><h2>مراجعة التوازن</h2><p class="muted">الأصول مقارنة بالخصوم وحقوق الملكية والنتيجة المتراكمة.</p><h1>{{ total_assets }} = {{ total_liabilities_equity }} {{ company.base_currency }}</h1></div>
+{% endblock %}
