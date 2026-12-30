@@ -1,0 +1,32 @@
+{% extends "dashboard/base.html" %}
+{% block title %}تقارير المبيعات والمشتريات · {{ company.name }}{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>تقارير المبيعات والمشتريات</h1><p class="muted">{{ company.name }} · الفواتير والدفعات حسب الفترة والعملة.</p></div><a class="btn secondary" href="{% url 'sales:invoice_list' company.id %}">العودة للفواتير</a></div>
+<div class="card">
+<h2>تصفية التقرير</h2>
+<form method="get"><div class="form-grid">
+<div><label>من تاريخ</label><input type="date" name="from" value="{{ from_date }}"></div>
+<div><label>إلى تاريخ</label><input type="date" name="to" value="{{ to_date }}"></div>
+<div><label>نوع الفاتورة</label><select name="kind"><option value="">الكل</option><option value="sales" {% if kind == "sales" %}selected{% endif %}>المبيعات</option><option value="purchase" {% if kind == "purchase" %}selected{% endif %}>المشتريات</option></select></div>
+</div><button type="submit">عرض التقرير</button> <a class="btn secondary" href="{% url 'sales:sales_reports' company.id %}">إعادة ضبط</a></form>
+</div>
+<div class="card" style="margin-top:18px">
+<h2>ملخص حسب العملة</h2>
+{% if summary %}<div style="overflow:auto"><table><thead><tr><th>العملة</th><th>عدد الفواتير</th><th>المبيعات</th><th>المشتريات</th><th>المدفوع</th><th>المتبقي</th></tr></thead><tbody>
+{% for row in summary %}<tr><td>{{ row.currency }}</td><td>{{ row.count }}</td><td>{{ row.sales }}</td><td>{{ row.purchases }}</td><td>{{ row.paid }}</td><td>{{ row.outstanding }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">لا توجد فواتير ضمن الفترة المحددة.</p>{% endif %}
+<p class="muted" style="margin-top:12px">لا تجمع FINORA مبالغ بعملات مختلفة في إجمالي واحد؛ يعرض كل مبلغ ضمن عملته لتجنب نتائج مالية مضللة.</p>
+</div>
+<div class="card" style="margin-top:18px">
+<h2>الفواتير</h2>
+{% if invoices %}<div style="overflow:auto"><table><thead><tr><th>الرقم</th><th>النوع</th><th>الطرف</th><th>التاريخ</th><th>العملة</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th></tr></thead><tbody>
+{% for invoice in invoices %}<tr><td><a href="{% url 'sales:invoice_detail' company.id invoice.id %}">{{ invoice.number|default:invoice.id }}</a></td><td>{{ invoice.get_kind_display }}</td><td>{{ invoice.party.name }}</td><td>{{ invoice.issue_date }}</td><td>{{ invoice.currency.code }}</td><td>{{ invoice.grand_total }}</td><td>{{ invoice.paid_total }}</td><td>{{ invoice.balance_due }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">لا توجد فواتير.</p>{% endif %}
+</div>
+<div class="card" style="margin-top:18px">
+<h2>الدفعات خلال الفترة</h2>
+{% if payments %}<div style="overflow:auto"><table><thead><tr><th>التاريخ</th><th>الفاتورة</th><th>الطرف</th><th>المبلغ</th><th>العملة</th><th>المرجع</th></tr></thead><tbody>
+{% for payment in payments %}<tr><td>{{ payment.payment_date }}</td><td>{{ payment.invoice.number|default:payment.invoice_id }}</td><td>{{ payment.invoice.party.name }}</td><td>{{ payment.amount }}</td><td>{{ payment.invoice.currency.code }}</td><td>{{ payment.reference|default:"—" }}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">لا توجد دفعات ضمن الفترة المحددة.</p>{% endif %}
+</div>
+{% endblock %}
