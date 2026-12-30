@@ -334,3 +334,48 @@ class TreasuryWorkflowTests(TestCase):
         self.assertEqual(complete.status_code, 403)
         statement.refresh_from_db()
         self.assertEqual(statement.status, BankStatement.Status.DRAFT)
+
+
+    def test_ignored_statement_lines_still_count_toward_closing_balance(self):
+        from treasury.models import BankStatement, BankStatementLine
+        from treasury.reconciliation_services import reconciliation_differences
+        statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="IGNORED-MATH-2026", period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 31), opening_balance=Decimal("100"),
+            closing_balance=Decimal("125"), created_by=self.owner,
+        )
+        BankStatementLine.objects.create(
+            statement=statement, line_date=date(2026, 1, 15), amount=Decimal("25"),
+            status=BankStatementLine.Status.IGNORED, ignore_reason="رسوم غير مسجلة محاسبياً",
+        )
+        differences = reconciliation_differences(statement)
+        self.assertEqual(differences["calculated_closing_balance"], Decimal("125"))
+        self.assertEqual(differences["closing_balance_difference"], Decimal("0"))
+        self.assertEqual(differences["ignored_statement_lines"], 1)
+
+    def test_invalid_csv_import_rolls_back_statement_and_preceding_lines(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from treasury.models import BankStatement
+        self.client.force_login(self.owner)
+        upload = SimpleUploadedFile(
+            "bad-bank.csv",
+            ("date,amount,description" + chr(10)
+             + "2026-01-15,10,Valid first row" + chr(10)
+             + "not-a-date,20,Invalid second row" + chr(10)).encode("utf-8"),
+            content_type="text/csv",
+        )
+        response = self.client.post(
+            reverse("treasury:statement_create", args=[self.company.pk]),
+            {
+                "treasury_account": self.treasury.pk,
+                "reference": "CSV-ROLLBACK-2026",
+                "period_start": "2026-01-01",
+                "period_end": "2026-01-31",
+                "opening_balance": "0",
+                "closing_balance": "30",
+                "statement_file": upload,
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(BankStatement.objects.filter(company=self.company, reference="CSV-ROLLBACK-2026").exists())
