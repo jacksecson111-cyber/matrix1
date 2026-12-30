@@ -1,0 +1,23 @@
+{% extends "dashboard/base.html" %}
+{% block title %}مطابقة {{ statement.reference }} · FINORA{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>مطابقة كشف {{ statement.reference }}</h1><p class="muted">{{ company.name }} · {{ statement.treasury_account.name }} · {{ statement.currency.code }} · {{ statement.period_start }} — {{ statement.period_end }}</p></div><div class="actions"><a class="btn secondary" href="{% url 'treasury:statement_export' company.id statement.id 'excel' %}">Excel</a><a class="btn secondary" href="{% url 'treasury:statement_export' company.id statement.id 'word' %}">Word</a><a class="btn secondary" href="{% url 'treasury:home' company.id %}">العودة للخزينة</a></div></div>
+<div class="grid">
+<div class="card"><p class="muted">رصيد الافتتاح</p><h2>{{ statement.opening_balance }} {{ statement.currency.code }}</h2></div>
+<div class="card"><p class="muted">رصيد الإقفال في الكشف</p><h2>{{ statement.closing_balance }} {{ statement.currency.code }}</h2></div>
+<div class="card"><p class="muted">الرصيد المحسوب من سطور الكشف</p><h2>{{ differences.calculated_closing_balance }} {{ statement.currency.code }}</h2></div>
+<div class="card"><p class="muted">فرق الإقفال</p><h2>{{ differences.closing_balance_difference }} {{ statement.currency.code }}</h2></div>
+</div>
+<div class="card" style="margin-top:18px"><h2>ملخص المطابقة</h2><p>سطور الكشف غير المطابقة: <b>{{ differences.unmatched_statement_lines }}</b> · حركات القبض والصرف غير المطابقة: <b>{{ differences.unmatched_cash_transactions }}</b> · التحويلات غير المطابقة: <b>{{ differences.unmatched_transfers }}</b></p>
+{% if statement.status == "draft" and can_edit %}<form method="post" action="{% url 'treasury:statement_complete' company.id statement.id %}">{% csrf_token %}<button type="submit">إكمال المطابقة وقفل الكشف</button></form>{% elif statement.status == "reconciled" %}<span class="pill">مطابقة مكتملة ومقفلة</span>{% endif %}</div>
+{% for group in candidate_groups %}
+<div class="card" style="margin-top:16px"><h2>{{ group.line.line_date }} · {{ group.line.description|default:"سطر كشف" }} · {{ group.line.amount }} {{ statement.currency.code }}</h2><p class="muted">المرجع: {{ group.line.external_reference|default:"—" }} · الحالة: {{ group.line.get_status_display }}</p>
+{% if group.line.status == "unmatched" and can_edit and statement.status == "draft" %}
+{% if group.cash %}<form method="post" action="{% url 'treasury:statement_match' company.id statement.id group.line.id %}" class="actions">{% csrf_token %}<label>مطابقة مع حركة قبض أو صرف</label><select name="transaction_id" required><option value="">اختر الحركة</option>{% for m in group.cash %}<option value="{{ m.id }}">{{ m.transaction_date }} · {{ m.get_direction_display }} · {{ m.description }} · {{ m.amount }}</option>{% endfor %}</select><button type="submit">مطابقة الحركة</button></form>{% endif %}
+{% if group.transfers %}<form method="post" action="{% url 'treasury:statement_match' company.id statement.id group.line.id %}" class="actions">{% csrf_token %}<label>مطابقة مع تحويل داخلي</label><select name="transfer_id" required><option value="">اختر التحويل</option>{% for t in group.transfers %}<option value="{{ t.id }}">{{ t.transfer_date }} · {{ t.source_account.name }} ← {{ t.destination_account.name }} · {{ t.amount }}</option>{% endfor %}</select><button type="submit">مطابقة التحويل</button></form>{% endif %}
+<form method="post" action="{% url 'treasury:statement_ignore' company.id statement.id group.line.id %}" class="actions">{% csrf_token %}<input name="reason" placeholder="سبب الاستبعاد" required><button class="btn secondary" type="submit">استبعاد بمبرر</button></form>
+{% endif %}
+</div>
+{% endfor %}
+<div class="card" style="margin-top:18px"><h2>جميع سطور الكشف</h2><div style="overflow:auto"><table><thead><tr><th>التاريخ</th><th>المرجع</th><th>البيان</th><th>المبلغ</th><th>الرصيد الجاري</th><th>الحالة</th><th>سبب الاستبعاد</th></tr></thead><tbody>{% for line in lines %}<tr><td>{{ line.line_date }}</td><td>{{ line.external_reference }}</td><td>{{ line.description }}</td><td>{{ line.amount }}</td><td>{{ line.running_balance|default:"—" }}</td><td>{{ line.get_status_display }}</td><td>{{ line.ignore_reason }}</td></tr>{% empty %}<tr><td colspan="7">لا توجد سطور في الكشف.</td></tr>{% endfor %}</tbody></table></div></div>
+{% endblock %}
