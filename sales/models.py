@@ -115,6 +115,7 @@ class InvoiceLine(models.Model):
     unit_price = models.DecimalField(max_digits=24, decimal_places=4)
     discount_amount = models.DecimalField(max_digits=24, decimal_places=4, default=0)
     tax_rate = models.DecimalField(max_digits=9, decimal_places=4, default=0)
+    tax_recoverable = models.BooleanField(default=True)
     tax_amount = models.DecimalField(max_digits=24, decimal_places=4, default=0)
     line_total = models.DecimalField(max_digits=24, decimal_places=4, default=0)
     item = models.ForeignKey("inventory.Item", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_lines")
