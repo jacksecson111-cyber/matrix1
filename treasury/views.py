@@ -54,9 +54,12 @@ def treasury_home(request, company_id):
     transactions = CashTransaction.objects.filter(company=company).select_related(
         "treasury_account", "treasury_account__currency", "counterpart_account", "party", "created_by"
     )[:100]
+    transfers = TreasuryTransfer.objects.filter(company=company).select_related(
+        "source_account", "source_account__currency", "destination_account", "journal_entry"
+    )[:100]
     return render(request, "treasury/home.html", {
         "company": company, "accounts": accounts, "transactions": transactions,
-        "can_edit": _can_edit(request, membership),
+        "transfers": transfers, "can_edit": _can_edit(request, membership),
     })
 
 
