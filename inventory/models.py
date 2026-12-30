@@ -158,9 +158,6 @@ class StockMovement(models.Model):
             ).exists()
             if not currency_allowed:
                 errors["currency"] = "العملة غير مفعلة لهذه الشركة."
-        if self.direction == self.Direction.OUT and self.unit_cost == 0:
-            # Cost can be zero only when explicitly justified later; prevent silent valuation gaps.
-            errors["unit_cost"] = "أدخل تكلفة الوحدة قبل إخراج المخزون."
         if errors:
             raise ValidationError(errors)
 
