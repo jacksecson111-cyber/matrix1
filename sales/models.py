@@ -3,6 +3,7 @@ from django.db.models import Sum
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q, F
+from django.conf import settings
 from core.models import Company
 from parties.models import Party
 from currencies.models import Currency
@@ -219,7 +220,7 @@ class DraftNote(models.Model):
         FINALIZED = "finalized", "نهائية"
 
     company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="draft_notes")
-    author = models.ForeignKey("auth.User", on_delete=models.PROTECT, related_name="finora_draft_notes")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="finora_draft_notes")
     title = models.CharField(max_length=160)
     content = models.TextField(blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
