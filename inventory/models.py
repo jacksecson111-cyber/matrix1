@@ -164,6 +164,6 @@ class StockMovement(models.Model):
         return super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        if self.status == self.Status.POSTED:
+        if self.pk and type(self).objects.filter(pk=self.pk, status=self.Status.POSTED).exists():
             raise ValidationError("لا يمكن حذف حركة مخزون مرحلة.")
         return super().delete(*args, **kwargs)
