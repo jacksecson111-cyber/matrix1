@@ -53,6 +53,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;ove
 <a class="side-link {% if '/sales/' in request.path %}active{% endif %}" href="{% url 'sales:invoice_list' company.id %}"><span class="side-icon">▧</span>المبيعات والمشتريات</a>
 <a class="side-link {% if 'accounting-settings/' in request.path %}active{% endif %}" href="{% url 'sales:invoice_accounting_settings' company.id %}"><span class="side-icon">⚙</span>ربط حسابات الفواتير</a>
 <a class="side-link {% if '/sales/notes/' in request.path %}active{% endif %}" href="{% url 'sales:draft_notes' company.id %}"><span class="side-icon">✎</span>مسودات الملاحظات</a>
+<a class="side-link {% if '/sales/reports/' in request.path %}active{% endif %}" href="{% url 'sales:sales_reports' company.id %}"><span class="side-icon">▥</span>تقارير المبيعات</a>
 <a class="side-link {% if request.path == '/companies/'|add:company.id|stringformat:'s'|add:'/' %}active{% endif %}" href="{% url 'dashboard:company_overview' company.id %}"><span class="side-icon">◫</span>ملخص الشركة</a>
 {% endif %}
 <div class="side-heading">إدارة المنصة</div>
