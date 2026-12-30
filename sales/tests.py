@@ -247,6 +247,52 @@ class InvoiceJournalPostingTests(TestCase):
         self.assertEqual(movement.party_id, supplier.pk)
         self.assertEqual(movement.amount, Decimal("25"))
 
+    def test_invoice_payment_is_available_to_bank_statement_reconciliation(self):
+        from treasury.models import BankStatement, BankStatementLine
+        from treasury.reconciliation_services import match_statement_line, complete_reconciliation
+        bank_gl = Account.objects.create(
+            company=self.company, code="1015", name="Reconciliation Bank",
+            account_type="asset",
+        )
+        bank = TreasuryAccount.objects.create(
+            company=self.company, name="Reconciliation Bank",
+            kind=TreasuryAccount.Kind.BANK, gl_account=bank_gl, currency=self.eur,
+        )
+        invoice = Invoice.objects.create(
+            company=self.company, party=self.party, currency=self.eur,
+            kind=Invoice.Kind.SALES, number=44, issue_date=date(2026, 1, 5),
+        )
+        InvoiceLine.objects.create(
+            invoice=invoice, description="Service", quantity=1, unit_price=Decimal("100"),
+        )
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        post_invoice_to_journal(invoice.pk, self.user)
+        payment = Payment.objects.create(
+            invoice=invoice, treasury_account=bank,
+            payment_date=date(2026, 1, 8), amount=Decimal("40"),
+        )
+        payment_entry = post_payment_to_journal(payment.pk, self.user)
+        movement = CashTransaction.objects.get(journal_entry=payment_entry)
+        statement = BankStatement.objects.create(
+            company=self.company, treasury_account=bank, currency=self.eur,
+            reference="PAYMENT-RECON-2026-01",
+            period_start=date(2026, 1, 1), period_end=date(2026, 1, 31),
+            opening_balance=Decimal("0"), closing_balance=Decimal("40"),
+            created_by=self.user,
+        )
+        line = BankStatementLine.objects.create(
+            statement=statement, line_date=date(2026, 1, 8),
+            external_reference="BANK-INV-44", description="Invoice payment",
+            amount=Decimal("40"),
+        )
+        matched = match_statement_line(line.pk, self.user, transaction_id=movement.pk)
+        self.assertEqual(matched.status, BankStatementLine.Status.MATCHED)
+        self.assertEqual(matched.matched_transaction_id, movement.pk)
+        completed = complete_reconciliation(statement.pk, self.user)
+        self.assertEqual(completed.status, BankStatement.Status.RECONCILED)
+
     def test_payment_rejects_treasury_account_from_another_company(self):
         foreign_gl = Account.objects.create(company=Company.objects.create(
             code="POST-F", name="Foreign", country="IT", base_currency="EUR",
