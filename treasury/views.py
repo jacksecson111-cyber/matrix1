@@ -15,8 +15,8 @@ from core.models import Company, CompanyMembership, Branch
 from accounting.models import Account
 from currencies.models import Currency, CompanyCurrency
 from parties.models import Party
-from .models import TreasuryAccount, CashTransaction
-from .services import post_cash_transaction
+from .models import TreasuryAccount, CashTransaction, TreasuryTransfer
+from .services import post_cash_transaction, post_treasury_transfer
 
 
 EDITOR_ROLES = {CompanyMembership.OWNER, CompanyMembership.ADMIN, CompanyMembership.ACCOUNTANT}
@@ -163,6 +163,7 @@ def transaction_export(request, company_id, file_type):
     rows = CashTransaction.objects.filter(company=company).select_related(
         "treasury_account", "treasury_account__currency", "counterpart_account", "party"
     ).order_by("-transaction_date", "-id")
+    transfers = TreasuryTransfer.objects.filter(company=company).select_related("source_account", "source_account__currency", "destination_account").order_by("-transfer_date", "-id")
     if file_type == "excel":
         from openpyxl import Workbook
         workbook = Workbook()
@@ -174,6 +175,11 @@ def transaction_export(request, company_id, file_type):
         sheet.append(["التاريخ", "النوع", "حساب الخزينة", "الحساب المقابل", "الطرف", "المبلغ", "العملة", "المرجع", "البيان", "الحالة"])
         for row in rows:
             sheet.append([row.transaction_date.isoformat(), row.get_direction_display(), row.treasury_account.name, str(row.counterpart_account), row.party.name if row.party_id else "", row.amount, row.treasury_account.currency.code, row.reference, row.description, row.get_status_display()])
+        transfer_sheet = workbook.create_sheet("التحويلات الداخلية")
+        transfer_sheet.sheet_view.rightToLeft = True
+        transfer_sheet.append(["التاريخ", "من حساب", "إلى حساب", "المبلغ", "العملة", "المرجع", "البيان", "الحالة"])
+        for transfer in transfers:
+            transfer_sheet.append([transfer.transfer_date.isoformat(), transfer.source_account.name, transfer.destination_account.name, transfer.amount, transfer.source_account.currency.code, transfer.reference, transfer.description, transfer.get_status_display()])
         output = BytesIO()
         workbook.save(output)
         response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -192,9 +198,64 @@ def transaction_export(request, company_id, file_type):
             values = [row.transaction_date.isoformat(), row.get_direction_display(), row.treasury_account.name, str(row.counterpart_account), row.party.name if row.party_id else "", str(row.amount), row.treasury_account.currency.code, row.get_status_display()]
             for cell, value in zip(cells, values):
                 cell.text = value
+        document.add_heading("التحويلات الداخلية", level=1)
+        transfer_table = document.add_table(rows=1, cols=7)
+        for cell, label in zip(transfer_table.rows[0].cells, ["التاريخ", "من حساب", "إلى حساب", "المبلغ", "العملة", "المرجع", "الحالة"]):
+            cell.text = label
+        for transfer in transfers:
+            cells = transfer_table.add_row().cells
+            values = [transfer.transfer_date.isoformat(), transfer.source_account.name, transfer.destination_account.name, str(transfer.amount), transfer.source_account.currency.code, transfer.reference, transfer.get_status_display()]
+            for cell, value in zip(cells, values):
+                cell.text = value
         output = BytesIO()
         document.save(output)
         response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         response["Content-Disposition"] = f'attachment; filename="FINORA-treasury-{company.pk}.docx"'
         return response
     return HttpResponse("نوع التصدير غير مدعوم.", status=400)
+
+
+@login_required
+def transfer_create(request, company_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية العرض فقط.")
+    accounts = TreasuryAccount.objects.filter(company=company, is_active=True).select_related("currency")
+    if request.method == "POST":
+        try:
+            source = get_object_or_404(accounts, pk=request.POST.get("source_account"))
+            destination = get_object_or_404(accounts, pk=request.POST.get("destination_account"))
+            transfer_date = parse_date(request.POST.get("transfer_date", ""))
+            if not transfer_date:
+                raise ValidationError("أدخل تاريخاً صحيحاً للتحويل.")
+            transfer = TreasuryTransfer(
+                company=company, source_account=source, destination_account=destination,
+                transfer_date=transfer_date, amount=Decimal(request.POST.get("amount", "0")),
+                reference=request.POST.get("reference", "").strip(),
+                description=request.POST.get("description", "").strip(),
+                created_by=request.user,
+            )
+            transfer.save()
+            messages.success(request, "تم حفظ التحويل كمسودة. لن تتغير الأرصدة حتى ترحيله.")
+            return redirect("treasury:home", company_id=company.pk)
+        except (ValidationError, ValueError, InvalidOperation, IntegrityError) as exc:
+            messages.error(request, str(exc))
+    return render(request, "treasury/transfer_form.html", {
+        "company": company, "accounts": accounts, "today": date.today().isoformat(),
+    })
+
+
+@login_required
+def transfer_post(request, company_id, transfer_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية الترحيل غير متاحة.")
+    if request.method != "POST":
+        return HttpResponse("طريقة الطلب غير مدعومة.", status=405)
+    transfer = get_object_or_404(TreasuryTransfer, pk=transfer_id, company=company)
+    try:
+        post_treasury_transfer(transfer.pk, request.user)
+        messages.success(request, "تم ترحيل التحويل الداخلي إلى دفتر اليومية.")
+    except (ValidationError, IntegrityError) as exc:
+        messages.error(request, str(exc))
+    return redirect("treasury:home", company_id=company.pk)
