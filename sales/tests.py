@@ -2,10 +2,13 @@ from datetime import date
 from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.test import TestCase
+from django.contrib.auth import get_user_model
+from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry
+from .services import post_invoice_to_journal
 from core.models import Company
 from parties.models import Party
 from currencies.models import Currency, CompanyCurrency
-from .models import Invoice, InvoiceLine, Payment
+from .models import Invoice, InvoiceLine, Payment, InvoiceAccountingProfile
 
 class InvoiceIsolationTests(TestCase):
     def setUp(self):
@@ -59,3 +62,51 @@ class InvoiceIsolationTests(TestCase):
         self.assertEqual(invoice.balance_due, Decimal("59.0000"))
         with self.assertRaises(ValidationError):
             Payment.objects.create(invoice=invoice, payment_date=date(2026,1,3), amount=Decimal("60"))
+
+
+class InvoiceJournalPostingTests(TestCase):
+    def setUp(self):
+        self.company = Company.objects.create(code="POST-A", name="Posting Co", country="BE", base_currency="EUR", timezone="Europe/Brussels")
+        self.eur = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        CompanyCurrency.objects.create(company=self.company, currency=self.eur, is_enabled=True, is_default=True)
+        self.party = Party.objects.create(company=self.company, code="C-POST", name="Customer", kind=Party.Kind.CUSTOMER)
+        self.user = get_user_model().objects.create_user(username="posting-owner", password="not-used-test-password")
+        self.ar = Account.objects.create(company=self.company, code="1100", name="Receivables", account_type="asset")
+        self.ap = Account.objects.create(company=self.company, code="2100", name="Payables", account_type="liability")
+        self.revenue = Account.objects.create(company=self.company, code="4100", name="Sales", account_type="revenue")
+        self.expense = Account.objects.create(company=self.company, code="5100", name="Purchases", account_type="expense")
+        self.output_tax = Account.objects.create(company=self.company, code="2200", name="Output VAT", account_type="liability")
+        self.input_tax = Account.objects.create(company=self.company, code="1200", name="Input VAT", account_type="asset")
+        InvoiceAccountingProfile.objects.create(
+            company=self.company, receivable_account=self.ar, payable_account=self.ap,
+            sales_revenue_account=self.revenue, purchase_expense_account=self.expense,
+            output_tax_account=self.output_tax, input_tax_account=self.input_tax,
+        )
+        self.year = FiscalYear.objects.create(company=self.company, code="2026", name="2026", start_date=date(2026,1,1), end_date=date(2026,12,31))
+        self.period = AccountingPeriod.objects.create(fiscal_year=self.year, period_number=1, name="January", start_date=date(2026,1,1), end_date=date(2026,1,31))
+
+    def test_sales_invoice_posts_balanced_journal_once(self):
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, number=1, issue_date=date(2026,1,5))
+        InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=Decimal("2"), unit_price=Decimal("50"), discount_amount=Decimal("10"), tax_rate=Decimal("10"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        entry = post_invoice_to_journal(invoice.pk, self.user)
+        self.assertEqual(entry.status, JournalEntry.Status.POSTED)
+        lines = list(entry.lines.all())
+        self.assertEqual(sum((line.base_debit for line in lines), Decimal("0")), Decimal("99.0000"))
+        self.assertEqual(sum((line.base_credit for line in lines), Decimal("0")), Decimal("99.0000"))
+        self.assertEqual(post_invoice_to_journal(invoice.pk, self.user).pk, entry.pk)
+
+    def test_taxed_invoice_requires_tax_account_mapping(self):
+        profile = InvoiceAccountingProfile.objects.get(company=self.company)
+        profile.output_tax_account = None
+        profile.save()
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, issue_date=date(2026,1,5))
+        InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=100, tax_rate=10)
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        with self.assertRaises(ValidationError):
+            post_invoice_to_journal(invoice.pk, self.user)
+        self.assertFalse(JournalEntry.objects.filter(company=self.company, reference=f"FINORA-INVOICE-{invoice.pk}").exists())
