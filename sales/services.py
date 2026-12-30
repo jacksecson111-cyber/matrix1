@@ -82,8 +82,10 @@ def post_invoice_to_journal(invoice_id, user):
                 raise ValidationError("الصنف أو المستودع لا يتبع شركة الفاتورة.")
             if invoice.kind == Invoice.Kind.PURCHASE:
                 taxable_cost = line.quantity * line.unit_price - line.discount_amount
+                if not line.tax_recoverable:
+                    taxable_cost += line.tax_amount
                 if taxable_cost < 0:
-                    raise ValidationError("تكلفة بند الشراء بعد الخصم غير صحيحة.")
+                    raise ValidationError("تكلفة بند الشراء بعد الخصم والضريبة غير صحيحة.")
                 movement = StockMovement(
                     company=invoice.company, warehouse=line.warehouse, item=line.item,
                     movement_date=invoice.issue_date, direction=StockMovement.Direction.IN,
@@ -120,21 +122,32 @@ def post_invoice_to_journal(invoice_id, user):
                              credit=tax_amount, currency_id=invoice.currency_id,
                              description="ضريبة المبيعات المستحقة")
     elif invoice.kind == Invoice.Kind.PURCHASE:
-        stock_net = sum((line.quantity * line.unit_price - line.discount_amount for line in stock_lines), Decimal("0"))
-        service_net = net_amount - stock_net
-        if stock_net and profile.inventory_account_id:
+        stock_net = sum((
+            line.quantity * line.unit_price - line.discount_amount
+            + (line.tax_amount if not line.tax_recoverable else Decimal("0"))
+            for line in stock_lines
+        ), Decimal("0"))
+        service_net = sum((
+            line.quantity * line.unit_price - line.discount_amount
+            + (line.tax_amount if not line.tax_recoverable else Decimal("0"))
+            for line in lines if not line.item_id
+        ), Decimal("0"))
+        recoverable_tax = sum((
+            line.tax_amount for line in lines if line.tax_recoverable
+        ), Decimal("0"))
+        if stock_net:
             add_invoice_line(entry.pk, profile.inventory_account_id,
                              debit=stock_net, currency_id=invoice.currency_id,
-                             description="إضافة قيمة الأصناف إلى المخزون")
+                             description="تكلفة الأصناف شاملة الضريبة غير القابلة للاسترداد")
         if service_net:
             add_invoice_line(entry.pk, profile.purchase_expense_account_id,
                              debit=service_net, currency_id=invoice.currency_id,
-                             description="مشتريات الخدمات والمصروفات")
-        if tax_amount:
+                             description="مشتريات الخدمات والمصروفات شاملة الضريبة غير القابلة للاسترداد")
+        if recoverable_tax:
             if not profile.input_tax_account_id:
-                raise ValidationError("حدد حساب ضريبة المدخلات قبل ترحيل فاتورة مشتريات خاضعة للضريبة.")
+                raise ValidationError("حدد حساب ضريبة المدخلات القابلة للاسترداد قبل ترحيل الفاتورة.")
             add_invoice_line(entry.pk, profile.input_tax_account_id,
-                             debit=tax_amount, currency_id=invoice.currency_id,
+                             debit=recoverable_tax, currency_id=invoice.currency_id,
                              description="ضريبة مشتريات قابلة للاسترداد")
         add_invoice_line(entry.pk, profile.payable_account_id,
                          credit=total_amount, currency_id=invoice.currency_id,
