@@ -13,11 +13,10 @@
 <div class="card"><form method="get"><div class="form-grid">
   <label>من <input type="date" name="from" value="{{ from_date }}"></label>
   <label>إلى <input type="date" name="to" value="{{ to_date }}"></label>
-  <button type="submit">تطبيق</button>
 </div><button type="submit">تطبيق</button></form></div>
 <div class="grid-2">
   <div class="card"><span>الرصيد الافتتاحي</span><strong>{{ opening }} {{ company.base_currency }}</strong></div>
-  <article class="card"><span>{{ balance_label }}</span><strong>{{ closing }} {{ company.base_currency }}</strong></article>
+  <div class="card"><span>{{ balance_label }}</span><strong>{{ closing }} {{ company.base_currency }}</strong></div>
 </div>
 <div class="card" style="overflow:auto">
 <table>
