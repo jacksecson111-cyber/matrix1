@@ -59,6 +59,11 @@ def post_invoice_to_journal(invoice_id, user):
     entry.full_clean()
     entry.save()
 
+    def add_invoice_line(*args, **kwargs):
+        kwargs["exchange_rate"] = invoice.exchange_rate
+        kwargs["use_rate_override"] = True
+        return add_journal_line(*args, **kwargs)
+
     net_amount = invoice.subtotal - invoice.discount_total
     tax_amount = invoice.tax_total
     total_amount = invoice.grand_total
@@ -83,7 +88,7 @@ def post_invoice_to_journal(invoice_id, user):
                     company=invoice.company, warehouse=line.warehouse, item=line.item,
                     movement_date=invoice.issue_date, direction=StockMovement.Direction.IN,
                     quantity=line.quantity, unit_cost=taxable_cost / line.quantity,
-                    currency=invoice.currency, reference=f"FINORA-INVOICE-{invoice.pk}",
+                    currency=invoice.currency, exchange_rate_override=invoice.exchange_rate, reference=f"FINORA-INVOICE-{invoice.pk}",
                     description=f"استلام مشتريات فاتورة {invoice.number or invoice.pk}",
                     created_by=user,
                 )
@@ -92,7 +97,7 @@ def post_invoice_to_journal(invoice_id, user):
                     company=invoice.company, warehouse=line.warehouse, item=line.item,
                     movement_date=invoice.issue_date, direction=StockMovement.Direction.OUT,
                     quantity=line.quantity, unit_cost=Decimal("0"),
-                    currency=invoice.currency, reference=f"FINORA-INVOICE-{invoice.pk}",
+                    currency=invoice.currency, exchange_rate_override=invoice.exchange_rate, reference=f"FINORA-INVOICE-{invoice.pk}",
                     description=f"صرف مبيعات فاتورة {invoice.number or invoice.pk}",
                     created_by=user,
                 )
