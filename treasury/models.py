@@ -182,3 +182,7 @@ class TreasuryTransfer(models.Model):
 
     def __str__(self):
         return f"{self.source_account.name} → {self.destination_account.name}: {self.amount}"
+
+
+# Reconciliation models are imported after the treasury entities they reference.
+from .reconciliation_models import BankStatement, BankStatementLine  # noqa: E402,F401
