@@ -411,9 +411,10 @@ class ReceivablesPayablesAgingTests(TestCase):
         self.ap = Account.objects.create(company=self.company, code="2100", name="Payables", account_type="liability")
         self.revenue = Account.objects.create(company=self.company, code="4100", name="Sales", account_type="revenue")
         self.expense = Account.objects.create(company=self.company, code="5100", name="Purchases", account_type="expense")
+        self.cash = Account.objects.create(company=self.company, code="1000", name="Cash", account_type="asset")
         InvoiceAccountingProfile.objects.create(
             company=self.company, receivable_account=self.ar, payable_account=self.ap,
-            sales_revenue_account=self.revenue, purchase_expense_account=self.expense,
+            sales_revenue_account=self.revenue, purchase_expense_account=self.expense, cash_account=self.cash,
         )
         year = FiscalYear.objects.create(company=self.company, code="2026", name="2026", start_date=date(2026,1,1), end_date=date(2026,12,31))
         AccountingPeriod.objects.create(fiscal_year=year, period_number=1, name="January", start_date=date(2026,1,1), end_date=date(2026,1,31))
