@@ -1,25 +1,25 @@
-{% extends "base.html" %}
+{% extends "dashboard/base.html" %}
 {% block content %}
-<section class="page-header">
+<div class="page-head">
   <div>
     <h1>كشف حساب الطرف</h1>
     <p>{{ party.name }} · {{ party.get_kind_display() }} · {{ company.name }}</p>
   </div>
   <div class="actions">
-    <a class="btn" href="{% url 'sales:party_statement_export_excel' company.id party.id %}?from={{ from_date }}&to={{ to_date }}">تصدير Excel</a>
+    <a class="btn secondary" href="{% url 'sales:party_statement_export_excel' company.id party.id %}?from={{ from_date }}&to={{ to_date }}">تصدير Excel</a>
     <a class="btn" href="{% url 'sales:party_statement_export_word' company.id party.id %}?from={{ from_date }}&to={{ to_date }}">تصدير Word</a>
   </div>
-</section>
-<form method="get" class="filters">
+</div>
+<div class="card"><form method="get"><div class="form-grid">
   <label>من <input type="date" name="from" value="{{ from_date }}"></label>
   <label>إلى <input type="date" name="to" value="{{ to_date }}"></label>
   <button type="submit">تطبيق</button>
-</form>
-<div class="summary-grid">
-  <article class="card"><span>الرصيد الافتتاحي</span><strong>{{ opening }} {{ company.base_currency }}</strong></article>
+</div><button type="submit">تطبيق</button></form></div>
+<div class="grid-2">
+  <div class="card"><span>الرصيد الافتتاحي</span><strong>{{ opening }} {{ company.base_currency }}</strong></div>
   <article class="card"><span>{{ balance_label }}</span><strong>{{ closing }} {{ company.base_currency }}</strong></article>
 </div>
-<div class="table-wrap">
+<div class="card" style="overflow:auto">
 <table>
 <thead><tr><th>التاريخ</th><th>رقم القيد</th><th>المرجع</th><th>البيان</th><th>الحساب</th><th>العملة</th><th>مدين أصلي</th><th>دائن أصلي</th><th>مدين أساسي</th><th>دائن أساسي</th><th>الرصيد الأساسي</th></tr></thead>
 <tbody>
