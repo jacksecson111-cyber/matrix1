@@ -324,6 +324,8 @@ def statement_create(request, company_id):
             messages.success(request, "تم إنشاء كشف المطابقة. راجع السطور ثم طابقها قبل الإكمال.")
             return redirect("treasury:statement_detail", company_id=company.pk, statement_id=statement.pk)
         except (ValidationError, ValueError, InvalidOperation, IntegrityError, KeyError) as exc:
+            # Roll back the statement and any earlier rows if a later import row fails.
+            transaction.set_rollback(True)
             messages.error(request, str(exc))
     return render(request, "treasury/statement_form.html", {
         "company": company, "accounts": accounts, "today": date.today().isoformat(),
