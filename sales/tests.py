@@ -327,3 +327,27 @@ class InvoicePrintAccessTests(TestCase):
         self.assertEqual(workbook.sheetnames, ["الفاتورة", "الدفعات"])
         rows = list(workbook["الفاتورة"].values)
         self.assertIn("خدمة محاسبية", [row[0] for row in rows if row])
+
+
+    def test_sales_reports_filter_dates_and_never_mix_company_records(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        foreign_party = Party.objects.create(company=self.other, code="P-4", name="Foreign Report Party", kind=Party.Kind.CUSTOMER)
+        Invoice.objects.create(
+            company=self.other, party=foreign_party, currency=self.eur,
+            kind=Invoice.Kind.SALES, number=91, issue_date=date(2026, 12, 1),
+        )
+        later_invoice = Invoice.objects.create(
+            company=self.company, party=self.party, currency=self.eur,
+            kind=Invoice.Kind.SALES, number=8, issue_date=date(2026, 12, 15),
+        )
+        self.client.force_login(self.user)
+        response = self.client.get(
+            f"/companies/{self.company.pk}/sales/reports/",
+            {"from": "2026-12-01", "to": "2026-12-01"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "عميل الطباعة")
+        self.assertNotContains(response, "Foreign Report Party")
+        self.assertNotContains(response, "15 ديسمبر")
+        self.assertContains(response, "EUR")
+        self.assertNotContains(response, str(later_invoice.number))
