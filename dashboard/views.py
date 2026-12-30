@@ -1,16 +1,19 @@
 from calendar import monthrange
 from datetime import date
+from decimal import Decimal
+from io import BytesIO
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.http import Http404, HttpResponseForbidden
+from django.db.models import Sum
+from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 from core.models import Company, CompanyMembership
 from currencies.models import Currency, CompanyCurrency, ExchangeRate
-from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry
+from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry, JournalLine
 from accounting.services import add_journal_line, post_journal_entry
 from parties.models import Party
 from audit.models import AuditLog
@@ -307,3 +310,144 @@ def journal_post(request, company_id, entry_id):
     except ValidationError as exc:
         messages.error(request, str(exc))
     return redirect("dashboard:journal_detail", company_id=company.pk, entry_id=entry.pk)
+
+
+def _trial_balance_data(company, start_date=None, end_date=None):
+    accounts = Account.objects.filter(company=company, is_group=False).order_by("code")
+    posted_lines = JournalLine.objects.filter(
+        entry__company=company,
+        entry__status=JournalEntry.Status.POSTED,
+    )
+    if end_date:
+        posted_lines = posted_lines.filter(entry__entry_date__lte=end_date)
+    opening_map = {}
+    if start_date:
+        opening_map = {
+            item["account_id"]: item
+            for item in posted_lines.filter(entry__entry_date__lt=start_date)
+            .values("account_id")
+            .annotate(debit=Sum("base_debit"), credit=Sum("base_credit"))
+        }
+        period_lines = posted_lines.filter(entry__entry_date__gte=start_date)
+    else:
+        period_lines = posted_lines
+    movement_map = {
+        item["account_id"]: item
+        for item in period_lines.values("account_id")
+        .annotate(debit=Sum("base_debit"), credit=Sum("base_credit"))
+    }
+    rows = []
+    zero = Decimal("0")
+    totals = {
+        "opening_debit": zero, "opening_credit": zero,
+        "period_debit": zero, "period_credit": zero,
+        "closing_debit": zero, "closing_credit": zero,
+    }
+    for account in accounts:
+        opening_data = opening_map.get(account.pk, {})
+        movement_data = movement_map.get(account.pk, {})
+        opening_net = (opening_data.get("debit") or zero) - (opening_data.get("credit") or zero)
+        period_debit = movement_data.get("debit") or zero
+        period_credit = movement_data.get("credit") or zero
+        closing_net = opening_net + period_debit - period_credit
+        if not (opening_net or period_debit or period_credit or closing_net):
+            continue
+        row = {
+            "account": account,
+            "opening_debit": max(opening_net, zero),
+            "opening_credit": max(-opening_net, zero),
+            "period_debit": period_debit,
+            "period_credit": period_credit,
+            "closing_debit": max(closing_net, zero),
+            "closing_credit": max(-closing_net, zero),
+        }
+        rows.append(row)
+        for key in totals:
+            totals[key] += row[key]
+    return rows, totals
+
+
+@login_required
+def trial_balance(request, company_id):
+    company, membership = _company_access(request, company_id)
+    start_raw = request.GET.get("from", "").strip()
+    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    start_date = parse_date(start_raw) if start_raw else None
+    end_date = parse_date(end_raw)
+    if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
+        return HttpResponse("نطاق التاريخ غير صالح.", status=400)
+    rows, totals = _trial_balance_data(company, start_date, end_date)
+    return render(request, "dashboard/trial_balance.html", {
+        "company": company, "rows": rows, "totals": totals,
+        "from_date": start_raw, "to_date": end_raw,
+    })
+
+
+@login_required
+def trial_balance_export_excel(request, company_id):
+    company, _membership = _company_access(request, company_id)
+    start_raw = request.GET.get("from", "").strip()
+    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    start_date = parse_date(start_raw) if start_raw else None
+    end_date = parse_date(end_raw)
+    if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
+        return HttpResponse("نطاق التاريخ غير صالح.", status=400)
+    rows, totals = _trial_balance_data(company, start_date, end_date)
+    from openpyxl import Workbook
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "ميزان المراجعة"
+    sheet.sheet_view.rightToLeft = True
+    sheet.append(["FINORA — ميزان المراجعة"])
+    sheet.append(["الشركة", company.name])
+    sheet.append(["من", start_raw or "بداية السجلات"])
+    sheet.append(["إلى", end_raw])
+    sheet.append(["الحساب", "الاسم", "افتتاحي مدين", "افتتاحي دائن", "حركة مدينة", "حركة دائنة", "ختامي مدين", "ختامي دائن"])
+    for row in rows:
+        a = row["account"]
+        sheet.append([a.code, a.name, row["opening_debit"], row["opening_credit"], row["period_debit"], row["period_credit"], row["closing_debit"], row["closing_credit"]])
+    sheet.append(["", "الإجمالي", totals["opening_debit"], totals["opening_credit"], totals["period_debit"], totals["period_credit"], totals["closing_debit"], totals["closing_credit"]])
+    for col, width in {"A":16,"B":32,"C":18,"D":18,"E":18,"F":18,"G":18,"H":18}.items():
+        sheet.column_dimensions[col].width = width
+    output = BytesIO()
+    workbook.save(output)
+    response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    response["Content-Disposition"] = f'attachment; filename="FINORA-trial-balance-{company.pk}.xlsx"'
+    return response
+
+
+@login_required
+def trial_balance_export_word(request, company_id):
+    company, _membership = _company_access(request, company_id)
+    start_raw = request.GET.get("from", "").strip()
+    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    start_date = parse_date(start_raw) if start_raw else None
+    end_date = parse_date(end_raw)
+    if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
+        return HttpResponse("نطاق التاريخ غير صالح.", status=400)
+    rows, totals = _trial_balance_data(company, start_date, end_date)
+    from docx import Document
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    document = Document()
+    document.add_heading("FINORA — ميزان المراجعة", 0)
+    document.add_paragraph(f"الشركة: {company.name}")
+    document.add_paragraph(f"الفترة: {start_raw or 'بداية السجلات'} — {end_raw}")
+    table = document.add_table(rows=1, cols=8)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    headers = ["رمز الحساب", "اسم الحساب", "افتتاحي مدين", "افتتاحي دائن", "حركة مدينة", "حركة دائنة", "ختامي مدين", "ختامي دائن"]
+    for cell, label in zip(table.rows[0].cells, headers):
+        cell.text = label
+    for row in rows:
+        cells = table.add_row().cells
+        a = row["account"]
+        values = [a.code, a.name, str(row["opening_debit"]), str(row["opening_credit"]), str(row["period_debit"]), str(row["period_credit"]), str(row["closing_debit"]), str(row["closing_credit"])]
+        for cell, value in zip(cells, values):
+            cell.text = value
+    cells = table.add_row().cells
+    for cell, value in zip(cells, ["", "الإجمالي", str(totals["opening_debit"]), str(totals["opening_credit"]), str(totals["period_debit"]), str(totals["period_credit"]), str(totals["closing_debit"]), str(totals["closing_credit"])]):
+        cell.text = value
+    output = BytesIO()
+    document.save(output)
+    response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    response["Content-Disposition"] = f'attachment; filename="FINORA-trial-balance-{company.pk}.docx"'
+    return response
