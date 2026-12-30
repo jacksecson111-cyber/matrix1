@@ -323,3 +323,29 @@ class TrialBalanceReportTests(TestCase):
         self.client.force_login(outsider)
         denied = self.client.get(url, {"account": self.cash.pk, "to": "2026-12-31"})
         self.assertEqual(denied.status_code, 404)
+
+
+    def test_income_statement_calculates_revenue_expense_and_net_profit(self):
+        sales_entry = JournalEntry.objects.create(company=self.company, fiscal_year=self.year, period=self.period, entry_date=date(2026,1,12), description="Sales")
+        add_journal_line(sales_entry.pk, self.cash.pk, debit="75")
+        add_journal_line(sales_entry.pk, self.revenue.pk, credit="75")
+        post_journal_entry(sales_entry.pk, self.user)
+        expense_account = Account.objects.create(company=self.company, code="5000", name="Office expense", account_type="expense")
+        expense_entry = JournalEntry.objects.create(company=self.company, fiscal_year=self.year, period=self.period, entry_date=date(2026,1,13), description="Expense")
+        add_journal_line(expense_entry.pk, expense_account.pk, debit="25")
+        add_journal_line(expense_entry.pk, self.cash.pk, credit="25")
+        post_journal_entry(expense_entry.pk, self.user)
+        self.client.force_login(self.user)
+        url = reverse("dashboard:income_statement", args=[self.company.pk])
+        response = self.client.get(url, {"from": "2026-01-01", "to": "2026-01-31"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["total_revenue"], Decimal("75.0000"))
+        self.assertEqual(response.context["total_expenses"], Decimal("25.0000"))
+        self.assertEqual(response.context["net_profit"], Decimal("50.0000"))
+        for file_type, content_type in [("excel", "spreadsheetml"), ("word", "wordprocessingml")]:
+            exported = self.client.get(
+                reverse("dashboard:income_statement_export", args=[self.company.pk, file_type]),
+                {"from": "2026-01-01", "to": "2026-01-31"},
+            )
+            self.assertEqual(exported.status_code, 200)
+            self.assertIn(content_type, exported["Content-Type"])
