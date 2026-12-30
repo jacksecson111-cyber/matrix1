@@ -76,10 +76,11 @@ class Invoice(models.Model):
 
     def recalculate_totals(self):
         lines = list(self.lines.all())
-        self.subtotal = sum((line.quantity * line.unit_price for line in lines), Decimal("0"))
-        self.discount_total = sum((line.discount_amount for line in lines), Decimal("0"))
-        self.tax_total = sum((line.tax_amount for line in lines), Decimal("0"))
-        self.grand_total = sum((line.line_total for line in lines), Decimal("0"))
+        precision = Decimal("0.0001")
+        self.subtotal = sum((line.quantity * line.unit_price for line in lines), Decimal("0")).quantize(precision, rounding=ROUND_HALF_UP)
+        self.discount_total = sum((line.discount_amount for line in lines), Decimal("0")).quantize(precision, rounding=ROUND_HALF_UP)
+        self.tax_total = sum((line.tax_amount for line in lines), Decimal("0")).quantize(precision, rounding=ROUND_HALF_UP)
+        self.grand_total = sum((line.line_total for line in lines), Decimal("0")).quantize(precision, rounding=ROUND_HALF_UP)
         type(self).objects.filter(pk=self.pk).update(
             subtotal=self.subtotal, discount_total=self.discount_total,
             tax_total=self.tax_total, grand_total=self.grand_total
