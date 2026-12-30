@@ -211,3 +211,40 @@ class InvoiceAccountingProfile(models.Model):
 
     def __str__(self):
         return f"إعدادات ترحيل الفواتير — {self.company.name}"
+
+
+class DraftNote(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "مسودة"
+        FINALIZED = "finalized", "نهائية"
+
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="draft_notes")
+    author = models.ForeignKey("auth.User", on_delete=models.PROTECT, related_name="finora_draft_notes")
+    title = models.CharField(max_length=160)
+    content = models.TextField(blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    finalized_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+        indexes = [
+            models.Index(fields=["company", "status", "updated_at"], name="sales_note_company_status_idx"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if not self.title.strip():
+            raise ValidationError({"title": "عنوان الملاحظة مطلوب."})
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            previous = type(self).objects.filter(pk=self.pk).values_list("status", flat=True).first()
+            if previous == self.Status.FINALIZED:
+                raise ValidationError("الملاحظة النهائية غير قابلة للتعديل.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.title
