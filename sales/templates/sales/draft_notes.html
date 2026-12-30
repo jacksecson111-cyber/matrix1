@@ -1,0 +1,19 @@
+{% extends "dashboard/base.html" %}
+{% block title %}مسودات الملاحظات · {{ company.name }} · FINORA{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>مسودات الملاحظات</h1><p class="muted">{{ company.name }} · ملاحظات داخلية لا تؤثر على القيود أو الفواتير.</p></div><a class="btn secondary" href="{% url 'sales:invoice_list' company.id %}">العودة للفواتير</a></div>
+<div class="card">
+<h2>إنشاء مسودة جديدة</h2>
+<form method="post">{% csrf_token %}
+<label>عنوان الملاحظة</label><input name="title" maxlength="160" required placeholder="عنوان واضح للملاحظة">
+<label>المحتوى</label><textarea name="content" rows="5" placeholder="اكتب أفكارك أو الملاحظات التي تريد حفظها كمسودة..."></textarea>
+<button type="submit">حفظ كمسودة</button>
+</form>
+</div>
+<div class="card" style="margin-top:18px">
+<h2>الملاحظات المحفوظة</h2>
+{% if notes %}<div style="overflow:auto"><table><thead><tr><th>العنوان</th><th>الكاتب</th><th>آخر تحديث</th><th>الحالة</th><th>فتح</th></tr></thead><tbody>
+{% for note in notes %}<tr><td>{{ note.title }}</td><td>{{ note.author.username }}</td><td>{{ note.updated_at|date:"Y-m-d H:i" }}</td><td>{% if note.status == "draft" %}<span class="pill">مسودة</span>{% else %}<span class="pill">نهائية</span>{% endif %}</td><td><a href="{% url 'sales:draft_note_detail' company.id note.id %}">فتح</a></td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="muted">لا توجد ملاحظات بعد. يمكنك حفظ أي فكرة كمسودة والعودة إليها لاحقاً.</p>{% endif %}
+</div>
+{% endblock %}
