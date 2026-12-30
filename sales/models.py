@@ -69,7 +69,24 @@ class Invoice(models.Model):
 
     @property
     def paid_total(self):
-        return self.payments.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+        # A recorded payment is not an accounting settlement until its journal is posted.
+        from accounting.models import JournalEntry
+        payment_ids = list(self.payments.values_list("pk", flat=True))
+        if not payment_ids:
+            return Decimal("0")
+        posted_references = JournalEntry.objects.filter(
+            company_id=self.company_id,
+            status=JournalEntry.Status.POSTED,
+            reference__in=[f"FINORA-PAYMENT-{payment_id}" for payment_id in payment_ids],
+        ).values_list("reference", flat=True)
+        posted_ids = [
+            int(reference.rsplit("-", 1)[-1])
+            for reference in posted_references
+            if reference.rsplit("-", 1)[-1].isdigit()
+        ]
+        return self.payments.filter(pk__in=posted_ids).aggregate(
+            total=Sum("amount")
+        )["total"] or Decimal("0")
 
     @property
     def balance_due(self):
