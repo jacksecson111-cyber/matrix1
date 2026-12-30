@@ -89,6 +89,7 @@ class StockBalance(models.Model):
             models.UniqueConstraint(fields=["warehouse", "item"], name="inventory_unique_warehouse_item_balance"),
             models.CheckConstraint(condition=Q(quantity__gte=0), name="inventory_stock_balance_nonnegative"),
             models.CheckConstraint(condition=Q(average_unit_cost__gte=0) & Q(inventory_value__gte=0), name="inventory_stock_balance_values_nonnegative"),
+            models.CheckConstraint(condition=Q(quantity__gt=0) | Q(inventory_value=0, average_unit_cost=0), name="inventory_empty_balance_zero_value"),
         ]
 
     def clean(self):
