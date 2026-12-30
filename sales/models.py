@@ -160,6 +160,10 @@ class InvoiceLine(models.Model):
 
 class Payment(models.Model):
     invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name="payments")
+    treasury_account = models.ForeignKey(
+        "treasury.TreasuryAccount", on_delete=models.PROTECT,
+        null=True, blank=True, related_name="invoice_payments",
+    )
     payment_date = models.DateField()
     amount = models.DecimalField(max_digits=24, decimal_places=4)
     reference = models.CharField(max_length=100, blank=True)
@@ -181,6 +185,14 @@ class Payment(models.Model):
             paid = invoice.payments.exclude(pk=self.pk).aggregate(total=Sum("amount"))["total"] or Decimal("0")
             if paid + self.amount > invoice.grand_total:
                 raise ValidationError({"amount": "قيمة الدفعة تتجاوز الرصيد المستحق."})
+            if self.treasury_account_id:
+                account = self.treasury_account
+                if account.company_id != invoice.company_id:
+                    raise ValidationError({"treasury_account": "حساب الصندوق أو البنك لا يتبع شركة الفاتورة."})
+                if account.currency_id != invoice.currency_id:
+                    raise ValidationError({"treasury_account": "عملة حساب الصندوق أو البنك يجب أن تطابق عملة الفاتورة."})
+                if not account.is_active:
+                    raise ValidationError({"treasury_account": "حساب الصندوق أو البنك غير نشط."})
 
     def save(self, *args, **kwargs):
         if self.pk and type(self).objects.filter(pk=self.pk).exists():
