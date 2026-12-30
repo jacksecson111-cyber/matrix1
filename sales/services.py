@@ -7,6 +7,8 @@ from accounting.models import JournalEntry, FiscalYear, AccountingPeriod
 from accounting.services import add_journal_line, post_journal_entry
 from audit.models import AuditLog
 from .models import Invoice, InvoiceAccountingProfile
+from inventory.models import StockMovement, Item
+from inventory.services import post_stock_movement
 
 
 @transaction.atomic
@@ -22,6 +24,7 @@ def post_invoice_to_journal(invoice_id, user):
     profile = InvoiceAccountingProfile.objects.select_related(
         "receivable_account", "payable_account", "sales_revenue_account",
         "purchase_expense_account", "output_tax_account", "input_tax_account",
+        "inventory_account", "cost_of_goods_sold_account",
     ).filter(company=invoice.company).first()
     if profile is None:
         raise ValidationError("لم تُضبط حسابات ترحيل الفواتير لهذه الشركة.")
@@ -31,6 +34,7 @@ def post_invoice_to_journal(invoice_id, user):
     existing = JournalEntry.objects.filter(company=invoice.company, reference=reference).first()
     if existing:
         if existing.status == JournalEntry.Status.POSTED:
+            # Legacy-safe idempotency: a posted invoice must already have its stock effects.
             return existing
         raise ValidationError("يوجد قيد سابق غير مرحّل لهذه الفاتورة؛ راجعه قبل المتابعة.")
 
@@ -61,6 +65,41 @@ def post_invoice_to_journal(invoice_id, user):
     if net_amount < 0 or net_amount + tax_amount != total_amount:
         raise ValidationError("إجماليات الفاتورة غير متطابقة؛ أعد احتسابها قبل الترحيل.")
 
+    lines = list(invoice.lines.select_related("item", "warehouse").order_by("pk"))
+    stock_lines = [line for line in lines if line.item_id]
+    stock_cost_total = Decimal("0")
+    stock_movements = []
+    if stock_lines:
+        if not profile.inventory_account_id or not profile.cost_of_goods_sold_account_id:
+            raise ValidationError("حدد حساب المخزون وحساب تكلفة البضاعة المباعة قبل ترحيل الفاتورة المخزنية.")
+        for line in stock_lines:
+            if line.item.company_id != invoice.company_id or line.warehouse.company_id != invoice.company_id:
+                raise ValidationError("الصنف أو المستودع لا يتبع شركة الفاتورة.")
+            if invoice.kind == Invoice.Kind.PURCHASE:
+                taxable_cost = line.quantity * line.unit_price - line.discount_amount
+                if taxable_cost < 0:
+                    raise ValidationError("تكلفة بند الشراء بعد الخصم غير صحيحة.")
+                movement = StockMovement(
+                    company=invoice.company, warehouse=line.warehouse, item=line.item,
+                    movement_date=invoice.issue_date, direction=StockMovement.Direction.IN,
+                    quantity=line.quantity, unit_cost=taxable_cost / line.quantity,
+                    currency=invoice.currency, reference=f"FINORA-INVOICE-{invoice.pk}",
+                    description=f"استلام مشتريات فاتورة {invoice.number or invoice.pk}",
+                    created_by=user,
+                )
+            else:
+                movement = StockMovement(
+                    company=invoice.company, warehouse=line.warehouse, item=line.item,
+                    movement_date=invoice.issue_date, direction=StockMovement.Direction.OUT,
+                    quantity=line.quantity, unit_cost=Decimal("0"),
+                    currency=invoice.currency, reference=f"FINORA-INVOICE-{invoice.pk}",
+                    description=f"صرف مبيعات فاتورة {invoice.number or invoice.pk}",
+                    created_by=user,
+                )
+            movement.full_clean()
+            movement.save()
+            stock_movements.append(movement)
+
     if invoice.kind == Invoice.Kind.SALES:
         add_journal_line(entry.pk, profile.receivable_account_id,
                          debit=total_amount, currency_id=invoice.currency_id,
@@ -76,10 +115,16 @@ def post_invoice_to_journal(invoice_id, user):
                              credit=tax_amount, currency_id=invoice.currency_id,
                              description="ضريبة المبيعات المستحقة")
     elif invoice.kind == Invoice.Kind.PURCHASE:
-        if net_amount:
+        stock_net = sum((line.quantity * line.unit_price - line.discount_amount for line in stock_lines), Decimal("0"))
+        service_net = net_amount - stock_net
+        if stock_net and profile.inventory_account_id:
+            add_journal_line(entry.pk, profile.inventory_account_id,
+                             debit=stock_net, currency_id=invoice.currency_id,
+                             description="إضافة قيمة الأصناف إلى المخزون")
+        if service_net:
             add_journal_line(entry.pk, profile.purchase_expense_account_id,
-                             debit=net_amount, currency_id=invoice.currency_id,
-                             description="المشتريات والمصروفات")
+                             debit=service_net, currency_id=invoice.currency_id,
+                             description="مشتريات الخدمات والمصروفات")
         if tax_amount:
             if not profile.input_tax_account_id:
                 raise ValidationError("حدد حساب ضريبة المدخلات قبل ترحيل فاتورة مشتريات خاضعة للضريبة.")
@@ -92,7 +137,19 @@ def post_invoice_to_journal(invoice_id, user):
     else:
         raise ValidationError("نوع الفاتورة غير مدعوم للترحيل.")
 
-    return post_journal_entry(entry.pk, user)
+    if invoice.kind == Invoice.Kind.SALES and stock_lines:
+        for movement in stock_movements:
+            post_stock_movement(movement_id=movement.pk, user=user)
+            movement.refresh_from_db()
+            stock_cost_total += movement.valuation_total
+        if stock_cost_total:
+            add_journal_line(entry.pk, profile.cost_of_goods_sold_account_id,
+                             debit=stock_cost_total, currency_id=None,
+                             description="تكلفة البضاعة المباعة")
+            add_journal_line(entry.pk, profile.inventory_account_id,
+                             credit=stock_cost_total, currency_id=None,
+                             description="تخفيض قيمة المخزون")
+    elif invoice.kind == Invoice.Kind.PURCHASE':
 
 
 @transaction.atomic
