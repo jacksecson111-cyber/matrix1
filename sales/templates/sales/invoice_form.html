@@ -8,6 +8,6 @@
 <div><label>العملة</label><select name="currency" required>{% for item in currencies %}<option value="{{ item.currency_id }}" {% if item.is_default %}selected{% endif %}>{{ item.currency.code }} — {{ item.currency.name_en }}</option>{% endfor %}</select></div>
 <div><label>تاريخ الفاتورة</label><input type="date" name="issue_date" value="{{ today }}" required></div>
 <div><label>تاريخ الاستحقاق</label><input type="date" name="due_date"></div>
-<div><label>سعر الصرف إلى عملة الشركة</label><input type="number" name="exchange_rate" min="0.0000000001" step="0.0000000001" value="1" required></div>
+<p class="muted">يُحدد سعر الصرف تلقائياً من سجل أسعار الشركة بتاريخ الفاتورة. العملة الأساسية = 1.</p>
 </div><label>ملاحظات</label><textarea name="notes" rows="3"></textarea><div class="actions"><button type="submit">إنشاء المسودة</button><a class="btn secondary" href="{% url 'sales:invoice_list' company.id %}">إلغاء</a></div></form>
 {% endblock %}
