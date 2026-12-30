@@ -465,12 +465,10 @@ def _account_ledger_data(company, account, start_date=None, end_date=None):
         lines = lines.filter(entry__entry_date__lte=end_date)
     opening = Decimal("0")
     if start_date:
-        opening = sum(
-            (row["debit"] - row["credit"] for row in lines.filter(
-                entry__entry_date__lt=start_date
-            ).aggregate(debit=Sum("base_debit"), credit=Sum("base_credit")).values()),
-            Decimal("0"),
-        )
+        opening_totals = lines.filter(
+            entry__entry_date__lt=start_date
+        ).aggregate(debit=Sum("base_debit"), credit=Sum("base_credit"))
+        opening = (opening_totals["debit"] or Decimal("0")) - (opening_totals["credit"] or Decimal("0"))
         lines = lines.filter(entry__entry_date__gte=start_date)
     balance = opening
     rows = []
