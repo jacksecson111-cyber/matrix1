@@ -377,7 +377,7 @@ class TreasuryWorkflowTests(TestCase):
                 "statement_file": upload,
             },
         )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 302)
         self.assertFalse(BankStatement.objects.filter(company=self.company, reference="CSV-ROLLBACK-2026").exists())
 
 
