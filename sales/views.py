@@ -538,6 +538,8 @@ def sales_reports(request, company_id):
     invoices = invoices.order_by("-issue_date", "-pk")
 
     payments = Payment.objects.filter(invoice__company=company).select_related("invoice__party", "invoice__currency")
+    if kind in (Invoice.Kind.SALES, Invoice.Kind.PURCHASE):
+        payments = payments.filter(invoice__kind=kind)
     if start_date:
         payments = payments.filter(payment_date__gte=start_date)
     if end_date:
