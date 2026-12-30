@@ -1,24 +1,51 @@
+from decimal import Decimal, ROUND_HALF_UP
+
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
+from currencies.models import Currency, ExchangeRate
 from .models import Item, StockBalance, StockMovement, Warehouse
+
+
+def _money(value, places):
+    return Decimal(value).quantize(Decimal("1").scaleb(-places), rounding=ROUND_HALF_UP)
+
+
+def _base_cost(movement):
+    base = Currency.objects.filter(
+        code=movement.company.base_currency, is_active=True
+    ).first()
+    if base is None:
+        raise ValidationError("العملة الأساسية للشركة غير موجودة أو غير نشطة.")
+    if movement.currency_id == base.pk:
+        return Decimal("1"), base
+    rate = ExchangeRate.objects.filter(
+        company_id=movement.company_id,
+        from_currency_id=movement.currency_id,
+        to_currency=base,
+        effective_date__lte=movement.movement_date,
+    ).order_by("-effective_date", "-id").first()
+    if rate is None:
+        raise ValidationError(
+            f"لا يوجد سعر صرف {movement.currency.code} مقابل {base.code} "
+            f"في تاريخ الحركة أو قبله ({movement.movement_date})."
+        )
+    return rate.rate, base
 
 
 @transaction.atomic
 def post_stock_movement(*, movement_id, user):
     movement = StockMovement.objects.select_for_update().select_related(
-        "company"
+        "company", "currency"
     ).get(pk=movement_id)
     if movement.status == StockMovement.Status.POSTED:
         return movement
     if movement.status != StockMovement.Status.DRAFT:
         raise ValidationError("حالة حركة المخزون غير صالحة.")
 
-    # Lock the parent rows before creating a possibly-missing balance row.
-    # This serializes first receipts/issues for the same warehouse/item pair
-    # and avoids a race around StockBalance.get_or_create().
+    # Serialize the first balance creation and all movements for this stock key.
     warehouse = Warehouse.objects.select_for_update().get(
         pk=movement.warehouse_id, company_id=movement.company_id
     )
@@ -31,20 +58,48 @@ def post_stock_movement(*, movement_id, user):
         raise ValidationError("هذا الصنف لا يتتبع المخزون.")
 
     balance, _ = StockBalance.objects.select_for_update().get_or_create(
-        company=movement.company,
-        warehouse=warehouse,
-        item=item,
+        company=movement.company, warehouse=warehouse, item=item,
     )
     quantity = movement.quantity
+    rate, base_currency = _base_cost(movement)
+    places = base_currency.decimal_places
+
     if movement.direction == StockMovement.Direction.OUT:
         if balance.quantity < quantity:
             raise ValidationError("الرصيد المخزني غير كافٍ لإتمام الإخراج.")
-        StockBalance.objects.filter(pk=balance.pk).update(quantity=F("quantity") - quantity)
+        valuation_unit_cost = balance.average_unit_cost
+        valuation_total = _money(quantity * valuation_unit_cost, places)
+        new_quantity = balance.quantity - quantity
+        new_value = _money(balance.inventory_value - valuation_total, places)
+        if new_value < 0 and abs(new_value) <= Decimal("1").scaleb(-places):
+            new_value = Decimal("0")
+        if new_value < 0:
+            raise ValidationError("تعذر تقييم الإخراج دون جعل قيمة المخزون سالبة.")
+        balance.quantity = new_quantity
+        balance.inventory_value = new_value
+        balance.average_unit_cost = (
+            _money(new_value / new_quantity, 6) if new_quantity else Decimal("0")
+        )
     else:
-        StockBalance.objects.filter(pk=balance.pk).update(quantity=F("quantity") + quantity)
+        valuation_unit_cost = _money(movement.unit_cost * rate, 6)
+        valuation_total = _money(quantity * valuation_unit_cost, places)
+        new_quantity = balance.quantity + quantity
+        new_value = _money(balance.inventory_value + valuation_total, places)
+        balance.quantity = new_quantity
+        balance.inventory_value = new_value
+        balance.average_unit_cost = _money(new_value / new_quantity, 6)
 
+    balance.save(update_fields=[
+        "quantity", "average_unit_cost", "inventory_value", "updated_at"
+    ])
+    movement.valuation_exchange_rate = rate
+    movement.valuation_unit_cost = valuation_unit_cost
+    movement.valuation_total = valuation_total
     movement.status = StockMovement.Status.POSTED
     movement.posted_by = user
     movement.posted_at = timezone.now()
-    movement.save(update_fields=["status", "posted_by", "posted_at"])
+    movement.save(update_fields=[
+        "valuation_exchange_rate", "valuation_unit_cost", "valuation_total",
+        "status", "posted_by", "posted_at",
+    ])
     return movement
