@@ -316,3 +316,14 @@ class InvoicePrintAccessTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(DraftNote.objects.filter(company=self.company).count(), 0)
+
+
+    def test_individual_invoice_exports_excel_with_lines_and_payment_sheet(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        self.client.force_login(self.user)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/{self.invoice.pk}/excel/")
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(BytesIO(response.content), read_only=True)
+        self.assertEqual(workbook.sheetnames, ["الفاتورة", "الدفعات"])
+        rows = list(workbook["الفاتورة"].values)
+        self.assertIn("خدمة محاسبية", [row[0] for row in rows if row])
