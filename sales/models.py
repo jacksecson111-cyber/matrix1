@@ -1,4 +1,5 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
+from django.db.models import Sum
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q, F
@@ -62,7 +63,27 @@ class Invoice(models.Model):
             previous = type(self).objects.filter(pk=self.pk).values_list("status", flat=True).first()
             if previous in (self.Status.ISSUED, self.Status.VOID):
                 raise ValidationError("الفاتورة المعتمدة أو الملغاة غير قابلة للتعديل.")
+        self.full_clean()
         super().save(*args, **kwargs)
+
+    @property
+    def paid_total(self):
+        return self.payments.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+
+    @property
+    def balance_due(self):
+        return self.grand_total - self.paid_total
+
+    def recalculate_totals(self):
+        lines = list(self.lines.all())
+        self.subtotal = sum((line.quantity * line.unit_price for line in lines), Decimal("0"))
+        self.discount_total = sum((line.discount_amount for line in lines), Decimal("0"))
+        self.tax_total = sum((line.tax_amount for line in lines), Decimal("0"))
+        self.grand_total = sum((line.line_total for line in lines), Decimal("0"))
+        type(self).objects.filter(pk=self.pk).update(
+            subtotal=self.subtotal, discount_total=self.discount_total,
+            tax_total=self.tax_total, grand_total=self.grand_total
+        )
 
     def __str__(self):
         return f"{self.get_kind_display()} #{self.number or 'مسودة'}"
@@ -90,14 +111,55 @@ class InvoiceLine(models.Model):
             raise ValidationError("لا يمكن تعديل تفاصيل فاتورة غير مسودة.")
         if self.discount_amount > self.quantity * self.unit_price:
             raise ValidationError({"discount_amount": "الخصم يتجاوز قيمة السطر."})
+        if self.tax_rate > 100:
+            raise ValidationError({"tax_rate": "نسبة الضريبة لا يمكن أن تتجاوز 100%."})
 
     def save(self, *args, **kwargs):
         if self.invoice_id and Invoice.objects.filter(pk=self.invoice_id).exclude(status=Invoice.Status.DRAFT).exists():
             raise ValidationError("لا يمكن إضافة أو تعديل تفاصيل فاتورة غير مسودة.")
+        gross = (self.quantity * self.unit_price).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        taxable = gross - self.discount_amount
+        self.tax_amount = (taxable * self.tax_rate / Decimal("100")).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+        self.line_total = taxable + self.tax_amount
         self.full_clean()
         super().save(*args, **kwargs)
+        self.invoice.recalculate_totals()
 
     def delete(self, *args, **kwargs):
         if Invoice.objects.filter(pk=self.invoice_id).exclude(status=Invoice.Status.DRAFT).exists():
             raise ValidationError("لا يمكن حذف تفاصيل فاتورة غير مسودة.")
         return super().delete(*args, **kwargs)
+
+
+class Payment(models.Model):
+    invoice = models.ForeignKey(Invoice, on_delete=models.PROTECT, related_name="payments")
+    payment_date = models.DateField()
+    amount = models.DecimalField(max_digits=24, decimal_places=4)
+    reference = models.CharField(max_length=100, blank=True)
+    notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-payment_date", "-id"]
+        constraints = [
+            models.CheckConstraint(condition=Q(amount__gt=0), name="invoice_payment_amount_positive"),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.invoice_id:
+            invoice = self.invoice
+            if invoice.status != Invoice.Status.ISSUED:
+                raise ValidationError("لا يمكن تسجيل دفعة إلا على فاتورة معتمدة.")
+            paid = invoice.payments.exclude(pk=self.pk).aggregate(total=Sum("amount"))["total"] or Decimal("0")
+            if paid + self.amount > invoice.grand_total:
+                raise ValidationError({"amount": "قيمة الدفعة تتجاوز الرصيد المستحق."})
+
+    def save(self, *args, **kwargs):
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("سجل الدفعة غير قابل للتعديل؛ سجّل حركة تصحيحية بدلاً من تغييره.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("لا يمكن حذف دفعة مسجلة.")
