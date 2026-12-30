@@ -19,6 +19,8 @@ def _base_cost(movement):
     ).first()
     if base is None:
         raise ValidationError("العملة الأساسية للشركة غير موجودة أو غير نشطة.")
+    if movement.exchange_rate_override is not None:
+        return movement.exchange_rate_override, base
     if movement.currency_id == base.pk:
         return Decimal("1"), base
     rate = ExchangeRate.objects.filter(
