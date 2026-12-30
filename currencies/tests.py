@@ -38,3 +38,18 @@ class CompanyCurrencyIsolationTests(TestCase):
         setting = CompanyCurrency(company=self.one, currency=self.syp, is_enabled=False, is_default=True)
         with self.assertRaises(ValidationError):
             setting.full_clean()
+
+    def test_invalid_default_currency_is_rejected_on_save(self):
+        setting = CompanyCurrency(company=self.one, currency=self.usd, is_default=True)
+        with self.assertRaises(ValidationError):
+            setting.save()
+        self.assertFalse(CompanyCurrency.objects.filter(company=self.one, currency=self.usd, is_default=True).exists())
+
+    def test_exchange_rate_for_disabled_company_currency_is_rejected_on_save(self):
+        rate = ExchangeRate(
+            company=self.two, from_currency=self.usd, to_currency=self.eur,
+            rate=Decimal("0.92"), effective_date=date(2026, 12, 29),
+        )
+        with self.assertRaises(ValidationError):
+            rate.save()
+        self.assertFalse(ExchangeRate.objects.filter(company=self.two).exists())
