@@ -15,7 +15,7 @@ from core.models import Company, CompanyMembership, Branch
 from accounting.models import Account
 from currencies.models import Currency, CompanyCurrency
 from parties.models import Party
-from .models import TreasuryAccount, CashTransaction, TreasuryTransfer
+from .models import TreasuryAccount, CashTransaction, TreasuryTransfer, BankStatement, BankStatementLine
 from .services import post_cash_transaction, post_treasury_transfer
 
 
@@ -59,7 +59,7 @@ def treasury_home(request, company_id):
     )[:100]
     return render(request, "treasury/home.html", {
         "company": company, "accounts": accounts, "transactions": transactions,
-        "transfers": transfers, "can_edit": _can_edit(request, membership),
+        "transfers": transfers, "statements": BankStatement.objects.filter(company=company).select_related("treasury_account", "currency")[:50], "can_edit": _can_edit(request, membership),
     })
 
 
@@ -262,3 +262,204 @@ def transfer_post(request, company_id, transfer_id):
     except (ValidationError, IntegrityError) as exc:
         messages.error(request, str(exc))
     return redirect("treasury:home", company_id=company.pk)
+
+
+
+@login_required
+def statement_create(request, company_id):
+    import csv
+    from io import TextIOWrapper
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية العرض فقط.")
+    accounts = TreasuryAccount.objects.filter(company=company, is_active=True).select_related("currency")
+    if request.method == "POST":
+        try:
+            account = get_object_or_404(accounts, pk=request.POST.get("treasury_account"))
+            start = parse_date(request.POST.get("period_start", ""))
+            end = parse_date(request.POST.get("period_end", ""))
+            if not start or not end:
+                raise ValidationError("أدخل تاريخ بداية ونهاية صحيحين.")
+            statement = BankStatement(
+                company=company, treasury_account=account, currency=account.currency,
+                reference=request.POST.get("reference", "").strip(),
+                period_start=start, period_end=end,
+                opening_balance=Decimal(request.POST.get("opening_balance", "0")),
+                closing_balance=Decimal(request.POST.get("closing_balance", "0")),
+                created_by=request.user,
+            )
+            statement.save()
+            upload = request.FILES.get("statement_file")
+            if upload:
+                filename = upload.name.lower()
+                if filename.endswith(".csv"):
+                    wrapper = TextIOWrapper(upload.file, encoding="utf-8-sig", newline="")
+                    rows = list(csv.DictReader(wrapper))
+                elif filename.endswith(".xlsx"):
+                    from openpyxl import load_workbook
+                    workbook = load_workbook(upload, read_only=True, data_only=True)
+                    sheet = workbook.active
+                    values = list(sheet.iter_rows(values_only=True))
+                    if not values:
+                        raise ValidationError("ملف الكشف فارغ.")
+                    headers = [str(x or "").strip().lower() for x in values[0]]
+                    rows = [dict(zip(headers, row)) for row in values[1:]]
+                else:
+                    raise ValidationError("صيغة الملف المدعومة CSV أو XLSX فقط.")
+                for row in rows:
+                    normalized = {str(k).strip().lower(): value for k, value in row.items()}
+                    line_date = parse_date(str(normalized.get("date") or normalized.get("line_date") or normalized.get("التاريخ") or "")[:10])
+                    amount = Decimal(str(normalized.get("amount") or normalized.get("المبلغ") or "0"))
+                    if not line_date:
+                        raise ValidationError("كل سطر في الملف يحتاج تاريخاً بصيغة YYYY-MM-DD.")
+                    BankStatementLine.objects.create(
+                        statement=statement, line_date=line_date,
+                        value_date=parse_date(str(normalized.get("value_date") or "")[:10]) if normalized.get("value_date") else None,
+                        external_reference=str(normalized.get("reference") or normalized.get("external_reference") or normalized.get("المرجع") or "")[:100],
+                        description=str(normalized.get("description") or normalized.get("البيان") or "")[:255],
+                        amount=amount,
+                        running_balance=Decimal(str(normalized.get("running_balance"))) if normalized.get("running_balance") not in (None, "") else None,
+                    )
+            messages.success(request, "تم إنشاء كشف المطابقة. راجع السطور ثم طابقها قبل الإكمال.")
+            return redirect("treasury:statement_detail", company_id=company.pk, statement_id=statement.pk)
+        except (ValidationError, ValueError, InvalidOperation, IntegrityError, KeyError) as exc:
+            messages.error(request, str(exc))
+    return render(request, "treasury/statement_form.html", {
+        "company": company, "accounts": accounts, "today": date.today().isoformat(),
+    })
+
+
+@login_required
+def statement_detail(request, company_id, statement_id):
+    company, membership = _scope(request, company_id)
+    statement = get_object_or_404(
+        BankStatement.objects.select_related("treasury_account", "currency"),
+        pk=statement_id, company=company,
+    )
+    lines = statement.lines.select_related("matched_transaction", "matched_transfer", "matched_by")
+    candidates = []
+    for line in lines.filter(status=BankStatementLine.Status.UNMATCHED):
+        sign = 1 if line.amount > 0 else -1
+        cash = CashTransaction.objects.filter(
+            company=company, treasury_account=statement.treasury_account,
+            status=CashTransaction.Status.POSTED,
+            transaction_date__range=(statement.period_start, statement.period_end),
+            amount=abs(line.amount),
+        ).select_related("counterpart_account", "party")
+        cash = [x for x in cash if (1 if x.direction == CashTransaction.Direction.RECEIPT else -1) == sign and not hasattr(x, "statement_match")]
+        transfers = TreasuryTransfer.objects.filter(
+            company=company, status=TreasuryTransfer.Status.POSTED,
+            transfer_date__range=(statement.period_start, statement.period_end),
+            amount=abs(line.amount),
+        ).filter(Q(source_account=statement.treasury_account) | Q(destination_account=statement.treasury_account))
+        transfers = [x for x in transfers if (1 if x.destination_account_id == statement.treasury_account_id else -1) == sign and not x.statement_matches.filter(statement__treasury_account=statement.treasury_account).exists()]
+        candidates.append({"line": line, "cash": cash, "transfers": transfers})
+    from .reconciliation_services import reconciliation_differences
+    differences = reconciliation_differences(statement)
+    return render(request, "treasury/statement_detail.html", {
+        "company": company, "statement": statement, "lines": lines,
+        "candidate_groups": candidates, "differences": differences,
+        "can_edit": _can_edit(request, membership),
+    })
+
+
+@login_required
+def statement_match(request, company_id, statement_id, line_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية المطابقة غير متاحة.")
+    if request.method != "POST":
+        return HttpResponse("طريقة الطلب غير مدعومة.", status=405)
+    statement = get_object_or_404(BankStatement, pk=statement_id, company=company)
+    line = get_object_or_404(BankStatementLine, pk=line_id, statement=statement)
+    try:
+        from .reconciliation_services import match_statement_line
+        transaction_id = request.POST.get("transaction_id") or None
+        transfer_id = request.POST.get("transfer_id") or None
+        match_statement_line(line.pk, request.user, transaction_id=transaction_id, transfer_id=transfer_id)
+        messages.success(request, "تمت مطابقة السطر.")
+    except (ValidationError, ValueError, IntegrityError) as exc:
+        messages.error(request, str(exc))
+    return redirect("treasury:statement_detail", company_id=company.pk, statement_id=statement.pk)
+
+
+@login_required
+def statement_ignore(request, company_id, statement_id, line_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية الاستبعاد غير متاحة.")
+    if request.method != "POST":
+        return HttpResponse("طريقة الطلب غير مدعومة.", status=405)
+    statement = get_object_or_404(BankStatement, pk=statement_id, company=company)
+    line = get_object_or_404(BankStatementLine, pk=line_id, statement=statement)
+    try:
+        from .reconciliation_services import ignore_statement_line
+        ignore_statement_line(line.pk, request.user, request.POST.get("reason", ""))
+        messages.success(request, "تم استبعاد السطر مع حفظ السبب.")
+    except (ValidationError, IntegrityError) as exc:
+        messages.error(request, str(exc))
+    return redirect("treasury:statement_detail", company_id=company.pk, statement_id=statement.pk)
+
+
+@login_required
+def statement_complete(request, company_id, statement_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية إكمال المطابقة غير متاحة.")
+    if request.method != "POST":
+        return HttpResponse("طريقة الطلب غير مدعومة.", status=405)
+    statement = get_object_or_404(BankStatement, pk=statement_id, company=company)
+    try:
+        from .reconciliation_services import complete_reconciliation
+        complete_reconciliation(statement.pk, request.user)
+        messages.success(request, "اكتملت مطابقة الكشف وتم قفله.")
+    except (ValidationError, IntegrityError) as exc:
+        messages.error(request, str(exc))
+    return redirect("treasury:statement_detail", company_id=company.pk, statement_id=statement.pk)
+
+
+@login_required
+def statement_export(request, company_id, statement_id, file_type):
+    company, membership = _scope(request, company_id)
+    statement = get_object_or_404(BankStatement, pk=statement_id, company=company)
+    lines = statement.lines.select_related("matched_transaction", "matched_transfer").order_by("line_date", "id")
+    headers = ["التاريخ", "تاريخ القيمة", "المرجع الخارجي", "البيان", "المبلغ", "الرصيد الجاري", "الحالة", "سبب الاستبعاد"]
+    values = [[x.line_date.isoformat(), x.value_date.isoformat() if x.value_date else "", x.external_reference, x.description, x.amount, x.running_balance if x.running_balance is not None else "", x.get_status_display(), x.ignore_reason] for x in lines]
+    if file_type == "excel":
+        from openpyxl import Workbook
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "كشف البنك"
+        sheet.sheet_view.rightToLeft = True
+        sheet.append(["FINORA — كشف المطابقة", statement.reference])
+        sheet.append(["الشركة", company.name, "الحساب", statement.treasury_account.name, "العملة", statement.currency.code])
+        sheet.append(["الفترة", statement.period_start.isoformat(), statement.period_end.isoformat()])
+        sheet.append(["رصيد الافتتاح", statement.opening_balance, "رصيد الإقفال", statement.closing_balance])
+        sheet.append(headers)
+        for row in values:
+            sheet.append(row)
+        output = BytesIO()
+        workbook.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-statement-{statement.pk}.xlsx"'
+        return response
+    if file_type == "word":
+        from docx import Document
+        document = Document()
+        document.add_heading("FINORA — كشف مطابقة البنك أو الصندوق", 0)
+        document.add_paragraph(f"الشركة: {company.name} | الحساب: {statement.treasury_account.name} | العملة: {statement.currency.code}")
+        document.add_paragraph(f"المرجع: {statement.reference} | الفترة: {statement.period_start} — {statement.period_end}")
+        document.add_paragraph(f"رصيد الافتتاح: {statement.opening_balance} | رصيد الإقفال: {statement.closing_balance}")
+        table = document.add_table(rows=1, cols=len(headers))
+        for cell, label in zip(table.rows[0].cells, headers):
+            cell.text = label
+        for row in values:
+            cells = table.add_row().cells
+            for cell, value in zip(cells, row):
+                cell.text = str(value)
+        output = BytesIO()
+        document.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-statement-{statement.pk}.docx"'
+        return response
+    return HttpResponse("نوع التصدير غير مدعوم.", status=400)
