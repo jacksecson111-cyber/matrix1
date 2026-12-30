@@ -63,7 +63,7 @@ def post_invoice_to_journal(invoice_id, user):
     if invoice.kind == Invoice.Kind.SALES:
         add_journal_line(entry.pk, profile.receivable_account_id,
                          debit=total_amount, currency_id=invoice.currency_id,
-                         description="ذمم العميل")
+                         description="ذمم العميل", party_id=invoice.party_id)
         if net_amount:
             add_journal_line(entry.pk, profile.sales_revenue_account_id,
                              credit=net_amount, currency_id=invoice.currency_id,
@@ -87,7 +87,7 @@ def post_invoice_to_journal(invoice_id, user):
                              description="ضريبة مشتريات قابلة للاسترداد")
         add_journal_line(entry.pk, profile.payable_account_id,
                          credit=total_amount, currency_id=invoice.currency_id,
-                         description="ذمم المورد")
+                         description="ذمم المورد", party_id=invoice.party_id)
     else:
         raise ValidationError("نوع الفاتورة غير مدعوم للترحيل.")
 
@@ -152,11 +152,11 @@ def post_payment_to_journal(payment_id, user):
                          description="قبض من العميل")
         add_journal_line(entry.pk, profile.receivable_account_id,
                          credit=payment.amount, currency_id=invoice.currency_id,
-                         description="تخفيض ذمم العميل")
+                         description="تخفيض ذمم العميل", party_id=invoice.party_id)
     else:
         add_journal_line(entry.pk, profile.payable_account_id,
                          debit=payment.amount, currency_id=invoice.currency_id,
-                         description="تخفيض ذمم المورد")
+                         description="تخفيض ذمم المورد", party_id=invoice.party_id)
         add_journal_line(entry.pk, profile.cash_account_id,
                          credit=payment.amount, currency_id=invoice.currency_id,
                          description="صرف للمورد")
