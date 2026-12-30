@@ -208,15 +208,21 @@ def invoice_accounting_settings(request, company_id):
             return redirect("sales:invoice_accounting_settings", company_id=company.pk)
         except (ValidationError, IntegrityError, ValueError) as exc:
             messages.error(request, str(exc))
+    labels = {
+        "receivable_account": "حساب العملاء / الذمم المدينة",
+        "payable_account": "حساب الموردين / الذمم الدائنة",
+        "sales_revenue_account": "حساب إيرادات المبيعات",
+        "purchase_expense_account": "حساب المشتريات والمصروفات",
+        "output_tax_account": "حساب ضريبة المخرجات (اختياري)",
+        "input_tax_account": "حساب ضريبة المدخلات (اختياري)",
+        "cash_account": "حساب الصندوق (مطلوب عند تفعيل ترحيل الدفعات)",
+    }
+    account_fields = [
+        {"name": field, "label": labels[field], "options": accounts[field],
+         "selected_id": getattr(profile, f"{field}_id", None) if profile else None,
+         "required": field not in {"output_tax_account", "input_tax_account", "cash_account"}}
+        for field in expected
+    ]
     return render(request, "sales/accounting_settings.html", {
-        "company": company, "profile": profile, "accounts": accounts,
-        "field_labels": {
-            "receivable_account": "حساب العملاء / الذمم المدينة",
-            "payable_account": "حساب الموردين / الذمم الدائنة",
-            "sales_revenue_account": "حساب إيرادات المبيعات",
-            "purchase_expense_account": "حساب المشتريات والمصروفات",
-            "output_tax_account": "حساب ضريبة المخرجات (اختياري)",
-            "input_tax_account": "حساب ضريبة المدخلات (اختياري)",
-            "cash_account": "حساب الصندوق (مطلوب عند تفعيل ترحيل الدفعات)",
-        },
+        "company": company, "profile": profile, "account_fields": account_fields,
     })
