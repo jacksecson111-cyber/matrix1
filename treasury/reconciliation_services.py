@@ -26,6 +26,10 @@ def match_statement_line(line_id, user, *, transaction_id=None, transfer_id=None
     if transaction_id:
         line.matched_transaction_id = transaction_id
     else:
+        # Serialize matching attempts for the same transfer. This makes the
+        # per-statement duplicate check in BankStatementLine.clean reliable
+        # even when two users match separate lines concurrently.
+        TreasuryTransfer.objects.select_for_update().get(pk=transfer_id)
         line.matched_transfer_id = transfer_id
     line.full_clean()
     line.save()
