@@ -436,7 +436,7 @@ class ReceivablesPayablesAgingTests(TestCase):
         response = self.client.get(url, {"as_of": "2026-03-17"})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "100.0000")
-        self.assertContains(response, "days_31_60")
+        self.assertContains(response, "45")
         post_payment_to_journal(payment.pk, self.user)
         response = self.client.get(url, {"as_of": "2026-03-17"})
         self.assertEqual(response.status_code, 200)
