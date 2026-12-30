@@ -65,6 +65,28 @@ class InvoiceIsolationTests(TestCase):
             Payment.objects.create(invoice=invoice, payment_date=date(2026,1,3), amount=Decimal("60"))
 
 
+    def test_invoice_print_is_company_scoped_and_available_to_viewer(self):
+        viewer = get_user_model().objects.create_user(username="invoice-print-viewer", password="test-password")
+        CompanyMembership.objects.create(company=self.company, user=viewer, role=CompanyMembership.VIEWER)
+        invoice = Invoice.objects.create(
+            company=self.company, party=self.party, currency=self.eur,
+            kind=Invoice.Kind.SALES, number=7, issue_date=date(2026, 1, 5),
+        )
+        InvoiceLine.objects.create(invoice=invoice, description="Consulting", quantity=2, unit_price=Decimal("25"))
+        self.client.force_login(viewer)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/{invoice.pk}/print/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Consulting")
+        self.assertContains(response, "FINORA")
+        foreign_invoice = Invoice.objects.create(
+            company=self.other,
+            party=Party.objects.create(company=self.other, code="C3", name="Other customer", kind=Party.Kind.CUSTOMER),
+            currency=self.syp, kind=Invoice.Kind.SALES, number=8, issue_date=date(2026, 1, 5),
+        )
+        foreign_response = self.client.get(f"/companies/{self.company.pk}/sales/{foreign_invoice.pk}/print/")
+        self.assertEqual(foreign_response.status_code, 404)
+
+
 class InvoiceJournalPostingTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(code="POST-A", name="Posting Co", country="BE", base_currency="EUR", timezone="Europe/Brussels")
