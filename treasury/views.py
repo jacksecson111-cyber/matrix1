@@ -266,6 +266,7 @@ def transfer_post(request, company_id, transfer_id):
 
 
 @login_required
+@transaction.atomic
 def statement_create(request, company_id):
     import csv
     from io import TextIOWrapper
