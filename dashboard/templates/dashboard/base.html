@@ -1,37 +1,63 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#095E49">
 <title>{% block title %}FINORA{% endblock %}</title>
 <style>
-:root{font-family:"Segoe UI",Tahoma,Arial,sans-serif;color:#173b32;background:#f4f7f5;--green:#087f5b;--deep:#073b2d;--line:#e4ece7;--muted:#75877f}
-*{box-sizing:border-box}body{margin:0}a{color:var(--green);text-decoration:none}
-.topbar{height:76px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 30px;position:sticky;top:0;z-index:5}
-.brand{font-size:26px;font-weight:850;letter-spacing:1px;color:var(--green)}.brand small{display:block;font-size:9px;letter-spacing:3px;color:#8a9b93;margin-top:2px}
-.top-actions{display:flex;align-items:center;gap:14px;color:#5e746a;font-size:13px}.user-chip{background:#edf6f1;border-radius:30px;padding:8px 13px}
-.layout{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:calc(100vh - 76px)}
-.sidebar{background:var(--deep);color:#e8f4ee;padding:26px 16px}.side-label{font-size:11px;color:#8db6a4;margin:12px 12px 14px}
-.side-link{display:flex;align-items:center;gap:11px;padding:12px 13px;border-radius:10px;color:#d9ebe2;margin:4px 0;font-size:14px}.side-link:hover,.side-link.active{background:#0b654c;color:white}
-.main{min-width:0;padding:34px clamp(18px,4vw,48px) 60px}.page-head{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:26px}
-h1{font-size:30px;margin:0 0 8px;color:#173b32}h2{font-size:19px;margin:0 0 12px}.muted{color:var(--muted);line-height:1.9;margin:0}
+:root{font-family:"Cairo","Segoe UI",Tahoma,Arial,sans-serif;color:#142f27;background:#F4F8F6;--primary:#0D7A5F;--deep:#095E49;--deepest:#073E30;--soft:#E6F4EF;--line:#DFEAE4;--muted:#6D8178;--surface:#fff}
+*{box-sizing:border-box}body{margin:0;min-height:100vh}a{color:var(--primary);text-decoration:none}
+.topbar{height:74px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 28px;position:sticky;top:0;z-index:20}
+.brand{display:flex;align-items:center;gap:11px;color:#102f25;font-size:23px;font-weight:850;letter-spacing:1px}.brand-mark{width:39px;height:39px;border-radius:12px;background:var(--soft);color:var(--primary);display:grid;place-items:center;font-size:23px}.brand small{display:block;font-size:9px;letter-spacing:2.1px;color:#80958b;margin-top:1px;font-weight:650}
+.top-actions{display:flex;align-items:center;gap:12px;color:#587066;font-size:13px}.user-chip{display:flex;align-items:center;gap:8px;background:#F0F7F3;border:1px solid #E1EEE7;border-radius:30px;padding:8px 13px}.avatar{width:25px;height:25px;border-radius:50%;display:grid;place-items:center;background:#D8EEE4;color:var(--deep);font-weight:800}
+.layout{display:grid;grid-template-columns:252px minmax(0,1fr);min-height:calc(100vh - 74px)}
+.sidebar{background:linear-gradient(180deg,var(--deepest),#084B39);color:#E8F4EE;padding:24px 15px 28px;display:flex;flex-direction:column;gap:6px}
+.side-heading{font-size:10px;font-weight:800;letter-spacing:.5px;color:#91B7A7;margin:15px 12px 7px}
+.side-link{display:flex;align-items:center;gap:12px;padding:11px 13px;border-radius:11px;color:#D5E9DF;margin:2px 0;font-size:13px;font-weight:600;transition:background .15s,color .15s}.side-link:hover,.side-link.active{background:#0D7A5F;color:#fff}.side-icon{width:25px;height:25px;display:grid;place-items:center;border-radius:8px;background:#FFFFFF12;color:#B8E1D0;font-size:15px;flex:none}.side-link.active .side-icon{background:#FFFFFF20;color:#fff}
+.sidebar-foot{margin-top:auto;border-top:1px solid #FFFFFF20;padding:16px 9px 0;color:#9CC1B0;font-size:11px;line-height:1.8}
+.main{min-width:0;padding:32px clamp(18px,4vw,48px) 60px;max-width:1600px;width:100%;margin-inline:auto}
+.page-head{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:26px}
+h1{font-size:29px;line-height:1.4;margin:0 0 7px;color:#142F27;font-weight:800}h2{font-size:18px;margin:0 0 12px;color:#183A2F}.muted{color:var(--muted);line-height:1.9;margin:0;font-size:13px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;margin-top:24px}
-.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 5px 20px #163c2d08}
-.pill{display:inline-block;background:#e8f5ee;color:var(--green);border-radius:30px;padding:5px 11px;font-size:12px;font-weight:700}
-.btn,button{display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:10px;padding:11px 17px;background:var(--green);color:white;font:inherit;font-weight:700;cursor:pointer}
-.btn.secondary{background:#fff;color:var(--green);border:1px solid #cfe2d8}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 5px 20px #163c2d08}
+.pill{display:inline-flex;align-items:center;background:var(--soft);color:var(--deep);border-radius:30px;padding:5px 11px;font-size:11px;font-weight:750}
+.btn,button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:10px;padding:11px 17px;background:var(--primary);color:white;font:inherit;font-size:13px;font-weight:750;cursor:pointer;transition:background .15s}.btn:hover,button:hover{background:var(--deep)}.btn.secondary{background:#fff;color:var(--primary);border:1px solid #CFE2D8}.btn.secondary:hover{background:var(--soft)}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0}
-input,select,textarea{width:100%;padding:11px;border:1px solid #dce8e1;border-radius:9px;font:inherit;margin:5px 0 12px;background:white}
-label{display:block;font-size:14px;margin-top:8px}.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
-table{width:100%;border-collapse:collapse;background:#fff}th,td{padding:12px;border-bottom:1px solid var(--line);text-align:right}th{background:#eef6f1}
-.empty{padding:35px;text-align:center;color:var(--muted);background:#fff;border:1px dashed #cbdcd2;border-radius:16px}
-.messages{margin-bottom:18px}.message{background:#fff;padding:12px 16px;border:1px solid var(--line);border-right:4px solid var(--green);border-radius:9px;margin-bottom:8px}
-.logout-form{display:inline}.logout-form button{background:transparent;color:#60756b;padding:7px 10px}
-@media(max-width:760px){.layout{grid-template-columns:1fr}.sidebar{display:flex;gap:5px;overflow:auto;padding:8px}.side-label{display:none}.side-link{white-space:nowrap;margin:0;padding:10px}.topbar{padding:0 16px}.main{padding:24px 16px}.brand{font-size:22px}}
-</style></head>
+input,select,textarea{width:100%;padding:11px 13px;border:1px solid #D7E5DD;border-radius:9px;font:inherit;font-size:14px;margin:5px 0 12px;background:#fff;color:#173B32}input:focus,select:focus,textarea:focus{outline:2px solid #B9E0D0;border-color:var(--primary)}
+label{display:block;font-size:13px;font-weight:650;margin-top:8px}.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}th,td{padding:12px;border-bottom:1px solid var(--line);text-align:right;font-size:13px}th{background:#EDF6F1;color:#335D4D;font-weight:750}
+.empty{padding:38px 24px;text-align:center;color:var(--muted);background:#fff;border:1px dashed #C7DCCF;border-radius:16px}.empty h2{margin-top:8px}
+.messages{margin-bottom:18px}.message{background:#fff;padding:12px 16px;border:1px solid var(--line);border-right:4px solid var(--primary);border-radius:9px;margin-bottom:8px;font-size:13px}
+.logout-form{display:inline}.logout-form button{background:transparent;color:#60756B;padding:7px 10px;font-size:12px}.logout-form button:hover{background:#F0F7F3;color:var(--deep)}
+@media(max-width:850px){.layout{grid-template-columns:1fr}.sidebar{display:flex;flex-direction:row;gap:5px;overflow-x:auto;padding:8px 10px;position:sticky;top:74px;z-index:10}.side-heading,.sidebar-foot{display:none}.side-link{white-space:nowrap;margin:0;padding:9px 11px}.side-icon{width:21px;height:21px}.main{padding:24px 16px 45px}}
+@media(max-width:520px){.topbar{height:65px;padding:0 13px}.brand{font-size:20px}.brand-mark{width:34px;height:34px}.brand small{font-size:8px}.top-actions{gap:5px}.user-chip{padding:6px 8px;font-size:11px}.logout-form button{font-size:11px;padding:6px}.sidebar{top:65px}.main{padding-top:20px}h1{font-size:24px}}
+</style>
+</head>
 <body>
-<header class="topbar"><a class="brand" href="/companies/">FINORA<small>SMART FINANCIAL PLATFORM</small></a><div class="top-actions"><span class="user-chip">{{ request.user.username }}</span><form class="logout-form" method="post" action="/accounts/logout/">{% csrf_token %}<button type="submit">تسجيل الخروج</button></form></div></header>
-<div class="layout"><aside class="sidebar"><div class="side-label">مساحة العمل</div><a class="side-link" href="/companies/">▦ الشركات</a><a class="side-link" href="/companies/create/">＋ إضافة شركة</a><div class="side-label">روابط المنصة</div><a class="side-link" href="/admin/">إدارة النظام</a></aside>
+<header class="topbar">
+<a class="brand" href="{% url 'dashboard:home' %}"><span class="brand-mark" aria-hidden="true">ف</span><span>FINORA<small>SMART FINANCIAL PLATFORM</small></span></a>
+<div class="top-actions"><span class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span>{{ request.user.username }}</span><form class="logout-form" method="post" action="{% url 'logout' %}">{% csrf_token %}<button type="submit">تسجيل الخروج</button></form></div>
+</header>
+<div class="layout">
+<aside class="sidebar" aria-label="القائمة الرئيسية">
+<div class="side-heading">مساحة العمل</div>
+<a class="side-link {% if request.path == '/' %}active{% endif %}" href="{% url 'dashboard:home' %}"><span class="side-icon">⌂</span>نظرة عامة</a>
+<a class="side-link {% if request.path|slice:':10' == '/companies' %}active{% endif %}" href="{% url 'dashboard:companies' %}"><span class="side-icon">▦</span>الشركات والفروع</a>
+{% if company %}
+<div class="side-heading">إدارة الشركة{% if company.name %} · {{ company.name }}{% endif %}</div>
+<a class="side-link {% if '/accounts/' in request.path %}active{% endif %}" href="{% url 'dashboard:accounts' company.id %}"><span class="side-icon">⌘</span>دليل الحسابات</a>
+<a class="side-link {% if '/parties/' in request.path %}active{% endif %}" href="{% url 'dashboard:parties' company.id %}"><span class="side-icon">♙</span>العملاء والموردون</a>
+<a class="side-link {% if '/journals/' in request.path %}active{% endif %}" href="{% url 'dashboard:journals' company.id %}"><span class="side-icon">▤</span>القيود المالية</a>
+<a class="side-link {% if request.path == '/companies/'|add:company.id|stringformat:'s'|add:'/' %}active{% endif %}" href="{% url 'dashboard:company_overview' company.id %}"><span class="side-icon">◫</span>ملخص الشركة</a>
+{% endif %}
+<div class="side-heading">إدارة المنصة</div>
+{% if request.user.is_superuser %}<a class="side-link" href="/admin/"><span class="side-icon">⚙</span>إدارة النظام</a>{% endif %}
+<div class="sidebar-foot">FINORA<br>منصة مالية موحدة بمساحات عمل مستقلة وآمنة.</div>
+</aside>
 <main class="main">
 {% if messages %}<div class="messages">{% for message in messages %}<div class="message">{{ message }}</div>{% endfor %}</div>{% endif %}
 {% block content %}{% endblock %}
-</main></div></body></html>
+</main>
+</div>
+</body></html>
