@@ -266,3 +266,50 @@ class TreasuryWorkflowTests(TestCase):
         dest_line = BankStatementLine.objects.create(statement=dest_statement, line_date=date(2026, 1, 20), amount=Decimal("30"))
         match_statement_line(source_line.pk, self.owner, transfer_id=transfer.pk)
         match_statement_line(dest_line.pk, self.owner, transfer_id=transfer.pk)
+
+
+    def test_statement_csv_upload_creates_company_scoped_statement_and_lines(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from treasury.models import BankStatement, BankStatementLine
+        self.client.force_login(self.owner)
+        upload = SimpleUploadedFile(
+            "bank.csv",
+            "date,amount,description,reference,running_balance\\n2026-01-15,125.00,Customer deposit,EXT-1,225.00\\n".encode("utf-8"),
+            content_type="text/csv",
+        )
+        response = self.client.post(
+            reverse("treasury:statement_create", args=[self.company.pk]),
+            {
+                "treasury_account": self.treasury.pk,
+                "reference": "CSV-2026-01",
+                "period_start": "2026-01-01",
+                "period_end": "2026-01-31",
+                "opening_balance": "100",
+                "closing_balance": "225",
+                "statement_file": upload,
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        statement = BankStatement.objects.get(company=self.company, reference="CSV-2026-01")
+        line = BankStatementLine.objects.get(statement=statement)
+        self.assertEqual(line.amount, Decimal("125.00"))
+        self.assertEqual(line.external_reference, "EXT-1")
+        self.assertEqual(
+            self.client.get(reverse("treasury:statement_detail", args=[self.company.pk, statement.pk])).status_code,
+            200,
+        )
+
+    def test_viewer_cannot_create_or_complete_bank_statements(self):
+        from treasury.models import BankStatement
+        self.client.force_login(self.viewer)
+        create = self.client.get(reverse("treasury:statement_create", args=[self.company.pk]))
+        self.assertEqual(create.status_code, 403)
+        statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="VIEW-2026", period_start=date(2026, 1, 1), period_end=date(2026, 1, 31),
+            opening_balance=Decimal("0"), closing_balance=Decimal("0"), created_by=self.owner,
+        )
+        complete = self.client.post(reverse("treasury:statement_complete", args=[self.company.pk, statement.pk]))
+        self.assertEqual(complete.status_code, 403)
+        statement.refresh_from_db()
+        self.assertEqual(statement.status, BankStatement.Status.DRAFT)
