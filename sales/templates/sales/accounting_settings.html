@@ -10,6 +10,7 @@
 <div><label for="{{ field.name }}">{{ field.label }}</label><select id="{{ field.name }}" name="{{ field.name }}" {% if field.required %}required{% endif %}><option value="">— اختر الحساب —</option>{% for account in field.options %}<option value="{{ account.pk }}" {% if account.pk == field.selected_id %}selected{% endif %}>{{ account.code }} · {{ account.name }}</option>{% endfor %}</select></div>
 {% endfor %}
 </div>
+<label for="reason">سبب إنشاء أو تعديل الربط</label><textarea id="reason" name="reason" rows="2" required placeholder="اكتب سبب التغيير ليُحفظ في سجل التدقيق"></textarea>
 <button type="submit">حفظ ربط الحسابات</button>
 </form>
 </div>
