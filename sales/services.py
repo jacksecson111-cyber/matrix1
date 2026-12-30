@@ -1,0 +1,94 @@
+from decimal import Decimal
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Max
+
+from accounting.models import JournalEntry, FiscalYear, AccountingPeriod
+from accounting.services import add_journal_line, post_journal_entry
+from .models import Invoice, InvoiceAccountingProfile
+
+
+@transaction.atomic
+def post_invoice_to_journal(invoice_id, user):
+    """Create and post the balanced ledger entry for an issued invoice."""
+    invoice = Invoice.objects.select_for_update().select_related(
+        "company", "currency", "party"
+    ).get(pk=invoice_id)
+    if invoice.status != Invoice.Status.ISSUED:
+        raise ValidationError("يجب اعتماد الفاتورة قبل ترحيلها محاسبياً.")
+    if not invoice.lines.exists() or invoice.grand_total <= 0:
+        raise ValidationError("لا يمكن ترحيل فاتورة فارغة أو بصفر.")
+    profile = InvoiceAccountingProfile.objects.select_related(
+        "receivable_account", "payable_account", "sales_revenue_account",
+        "purchase_expense_account", "output_tax_account", "input_tax_account",
+    ).filter(company=invoice.company).first()
+    if profile is None:
+        raise ValidationError("لم تُضبط حسابات ترحيل الفواتير لهذه الشركة.")
+    profile.full_clean()
+
+    reference = f"FINORA-INVOICE-{invoice.pk}"
+    existing = JournalEntry.objects.filter(company=invoice.company, reference=reference).first()
+    if existing:
+        if existing.status == JournalEntry.Status.POSTED:
+            return existing
+        raise ValidationError("يوجد قيد سابق غير مرحّل لهذه الفاتورة؛ راجعه قبل المتابعة.")
+
+    fiscal_year = FiscalYear.objects.filter(
+        company=invoice.company, status=FiscalYear.Status.OPEN,
+        start_date__lte=invoice.issue_date, end_date__gte=invoice.issue_date,
+    ).first()
+    if fiscal_year is None:
+        raise ValidationError("لا توجد سنة مالية مفتوحة تشمل تاريخ الفاتورة.")
+    period = AccountingPeriod.objects.filter(
+        fiscal_year=fiscal_year, status=AccountingPeriod.Status.OPEN,
+        start_date__lte=invoice.issue_date, end_date__gte=invoice.issue_date,
+    ).first()
+    if period is None:
+        raise ValidationError("لا توجد فترة محاسبية مفتوحة تشمل تاريخ الفاتورة.")
+
+    entry = JournalEntry(
+        company=invoice.company, fiscal_year=fiscal_year, period=period,
+        entry_date=invoice.issue_date, reference=reference,
+        description=f"ترحيل {invoice.get_kind_display()} رقم {invoice.number or invoice.pk}",
+    )
+    entry.full_clean()
+    entry.save()
+
+    net_amount = invoice.subtotal - invoice.discount_total
+    tax_amount = invoice.tax_total
+    total_amount = invoice.grand_total
+    if net_amount < 0 or net_amount + tax_amount != total_amount:
+        raise ValidationError("إجماليات الفاتورة غير متطابقة؛ أعد احتسابها قبل الترحيل.")
+
+    if invoice.kind == Invoice.Kind.SALES:
+        add_journal_line(entry.pk, profile.receivable_account_id,
+                         debit=total_amount, currency_id=invoice.currency_id,
+                         description="ذمم العميل")
+        if net_amount:
+            add_journal_line(entry.pk, profile.sales_revenue_account_id,
+                             credit=net_amount, currency_id=invoice.currency_id,
+                             description="إيراد المبيعات بعد الخصم")
+        if tax_amount:
+            if not profile.output_tax_account_id:
+                raise ValidationError("حدد حساب ضريبة المخرجات قبل ترحيل فاتورة خاضعة للضريبة.")
+            add_journal_line(entry.pk, profile.output_tax_account_id,
+                             credit=tax_amount, currency_id=invoice.currency_id,
+                             description="ضريبة المبيعات المستحقة")
+    elif invoice.kind == Invoice.Kind.PURCHASE:
+        if net_amount:
+            add_journal_line(entry.pk, profile.purchase_expense_account_id,
+                             debit=net_amount, currency_id=invoice.currency_id,
+                             description="المشتريات والمصروفات")
+        if tax_amount:
+            if not profile.input_tax_account_id:
+                raise ValidationError("حدد حساب ضريبة المدخلات قبل ترحيل فاتورة مشتريات خاضعة للضريبة.")
+            add_journal_line(entry.pk, profile.input_tax_account_id,
+                             debit=tax_amount, currency_id=invoice.currency_id,
+                             description="ضريبة مشتريات قابلة للاسترداد")
+        add_journal_line(entry.pk, profile.payable_account_id,
+                         credit=total_amount, currency_id=invoice.currency_id,
+                         description="ذمم المورد")
+    else:
+        raise ValidationError("نوع الفاتورة غير مدعوم للترحيل.")
+
+    return post_journal_entry(entry.pk, user)
