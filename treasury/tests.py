@@ -112,3 +112,17 @@ class TreasuryWorkflowTests(TestCase):
         self.client.force_login(self.outsider)
         response = self.client.get(reverse("treasury:home", args=[self.company.pk]))
         self.assertEqual(response.status_code, 404)
+
+
+    def test_treasury_account_uses_unique_gl_and_displays_posted_balance(self):
+        with self.assertRaises(ValidationError):
+            TreasuryAccount.objects.create(
+                company=self.company, name="Duplicate Cash", kind=TreasuryAccount.Kind.CASH,
+                gl_account=self.cash_gl, currency=self.eur,
+            )
+        movement = self.make_movement()
+        post_cash_transaction(movement.pk, self.owner)
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("treasury:home", args=[self.company.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["accounts"][0].base_balance, Decimal("125.0000"))
