@@ -4,7 +4,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 from .models import JournalEntry, JournalLine, FiscalYear, AccountingPeriod
-from currencies.models import Currency, CompanyCurrency
+from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from audit.models import AuditLog
 
 
@@ -45,9 +45,23 @@ def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, 
     debit, credit = Decimal(str(debit or 0)), Decimal(str(credit or 0))
     if debit < 0 or credit < 0 or (debit > 0) == (credit > 0):
         raise ValidationError("أدخل مبلغاً مديناً أو دائناً موجباً، وليس كليهما.")
-    rate = Decimal("1") if currency.pk == base_currency.pk else Decimal(str(exchange_rate or 0))
-    if rate <= 0:
-        raise ValidationError("سعر الصرف مطلوب ويجب أن يكون أكبر من صفر للعملة الأجنبية.")
+    if currency.pk == base_currency.pk:
+        rate = Decimal("1")
+    else:
+        stored_rate = ExchangeRate.objects.filter(
+            company=entry.company,
+            from_currency=currency,
+            to_currency=base_currency,
+            effective_date__lte=entry.entry_date,
+        ).order_by("-effective_date", "-id").first()
+        if stored_rate is None:
+            raise ValidationError(
+                f"لا يوجد سعر صرف مسجل للعملة {currency.code} مقابل {base_currency.code} "
+                f"في تاريخ القيد أو قبله ({entry.entry_date}). أضف السعر أولاً من إعدادات العملات."
+            )
+        rate = stored_rate.rate
+        if exchange_rate not in (None, "") and Decimal(str(exchange_rate)) != rate:
+            raise ValidationError("سعر الصرف المدخل لا يطابق السعر المعتمد المسجل للشركة في تاريخ القيد.")
     if debit:
         debit = _round(debit, currency.decimal_places)
         base_debit = _round(debit * rate, base_currency.decimal_places)
