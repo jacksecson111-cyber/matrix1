@@ -1,0 +1,94 @@
+from datetime import date
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+from django.urls import reverse
+
+from core.models import Company, CompanyMembership
+from currencies.models import Currency
+from inventory.models import Item, Warehouse, StockBalance, StockMovement
+from inventory.services import post_stock_movement
+
+
+class InventoryWorkflowTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user(username="inventory_owner", password="Strong-test-pass-928!")
+        self.viewer = User.objects.create_user(username="inventory_viewer", password="Strong-test-pass-928!")
+        self.outsider = User.objects.create_user(username="inventory_outsider", password="Strong-test-pass-928!")
+        self.company = Company.objects.create(code="IV-01", name="Inventory Co", country="IT", base_currency="EUR", timezone="Europe/Rome")
+        self.other_company = Company.objects.create(code="IV-02", name="Other Inventory Co", country="BE", base_currency="EUR", timezone="Europe/Brussels")
+        CompanyMembership.objects.create(company=self.company, user=self.owner, role=CompanyMembership.OWNER)
+        CompanyMembership.objects.create(company=self.company, user=self.viewer, role=CompanyMembership.VIEWER)
+        self.eur = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        self.warehouse = Warehouse.objects.create(company=self.company, code="WH1", name="Main Warehouse")
+        self.item = Item.objects.create(company=self.company, code="SKU-1", name="Test item")
+    
+    def make_movement(self, direction=StockMovement.Direction.IN, quantity="10", cost="2"):
+        return StockMovement.objects.create(
+            company=self.company, warehouse=self.warehouse, item=self.item,
+            movement_date=date(2026, 1, 15), direction=direction,
+            quantity=Decimal(quantity), unit_cost=Decimal(cost), currency=self.eur,
+            created_by=self.owner,
+        )
+
+    def test_posted_receipt_updates_only_company_warehouse_item_balance(self):
+        movement = self.make_movement()
+        post_stock_movement(movement_id=movement.pk, user=self.owner)
+        movement.refresh_from_db()
+        self.assertEqual(movement.status, StockMovement.Status.POSTED)
+        self.assertEqual(StockBalance.objects.get(company=self.company, warehouse=self.warehouse, item=self.item).quantity, Decimal("10"))
+        self.assertEqual(post_stock_movement(movement_id=movement.pk, user=self.owner).pk, movement.pk)
+
+    def test_stock_issue_cannot_exceed_available_quantity(self):
+        movement = self.make_movement(direction=StockMovement.Direction.OUT, quantity="1")
+        with self.assertRaises(ValidationError):
+            post_stock_movement(movement_id=movement.pk, user=self.owner)
+        self.assertFalse(StockBalance.objects.filter(company=self.company).exists())
+
+    def test_posted_movement_cannot_be_edited_or_deleted(self):
+        movement = self.make_movement()
+        post_stock_movement(movement_id=movement.pk, user=self.owner)
+        movement.description = "Changed"
+        with self.assertRaises(ValidationError):
+            movement.save()
+        with self.assertRaises(ValidationError):
+            movement.delete()
+
+    def test_cross_company_warehouse_or_item_is_rejected(self):
+        foreign_warehouse = Warehouse.objects.create(company=self.other_company, code="WH1", name="Foreign")
+        with self.assertRaises(ValidationError):
+            StockMovement.objects.create(
+                company=self.company, warehouse=foreign_warehouse, item=self.item,
+                movement_date=date(2026, 1, 15), direction=StockMovement.Direction.IN,
+                quantity=Decimal("1"), currency=self.eur, created_by=self.owner,
+            )
+        foreign_item = Item.objects.create(company=self.other_company, code="SKU-1", name="Foreign item")
+        with self.assertRaises(ValidationError):
+            StockBalance.objects.create(company=self.company, warehouse=self.warehouse, item=foreign_item)
+
+    def test_service_is_not_stock_tracked(self):
+        service = Item.objects.create(company=self.company, code="SVC-1", name="Consulting", kind=Item.Kind.SERVICE)
+        self.assertFalse(service.track_stock)
+        with self.assertRaises(ValidationError):
+            StockMovement.objects.create(
+                company=self.company, warehouse=self.warehouse, item=service,
+                movement_date=date(2026, 1, 15), direction=StockMovement.Direction.IN,
+                quantity=Decimal("1"), currency=self.eur, created_by=self.owner,
+            )
+
+    def test_viewer_can_read_but_cannot_create_or_post(self):
+        self.client.force_login(self.viewer)
+        self.assertEqual(self.client.get(reverse("inventory:home", args=[self.company.pk])).status_code, 200)
+        self.assertEqual(self.client.get(reverse("inventory:item_create", args=[self.company.pk])).status_code, 403)
+        movement = self.make_movement()
+        response = self.client.post(reverse("inventory:movement_post", args=[self.company.pk, movement.pk]))
+        self.assertEqual(response.status_code, 403)
+        movement.refresh_from_db()
+        self.assertEqual(movement.status, StockMovement.Status.DRAFT)
+
+    def test_non_member_cannot_open_company_inventory(self):
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.client.get(reverse("inventory:home", args=[self.company.pk])).status_code, 404)
