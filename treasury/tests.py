@@ -197,3 +197,72 @@ class TreasuryWorkflowTests(TestCase):
         self.assertEqual(word.status_code, 200)
         document = Document(BytesIO(word.content))
         self.assertTrue(any("التحويلات الداخلية" in paragraph.text for paragraph in document.paragraphs))
+
+
+    def test_statement_matching_requires_exact_posted_transaction_and_reconciles(self):
+        from treasury.models import BankStatement, BankStatementLine
+        from treasury.reconciliation_services import match_statement_line, complete_reconciliation
+        movement = self.make_movement()
+        post_cash_transaction(movement.pk, self.owner)
+        statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="BANK-2026-01", period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 31), opening_balance=Decimal("100"),
+            closing_balance=Decimal("225"), created_by=self.owner,
+        )
+        line = BankStatementLine.objects.create(
+            statement=statement, line_date=date(2026, 1, 15),
+            description="Customer deposit", amount=Decimal("125"),
+        )
+        match_statement_line(line.pk, self.owner, transaction_id=movement.pk)
+        completed = complete_reconciliation(statement.pk, self.owner)
+        self.assertEqual(completed.status, BankStatement.Status.RECONCILED)
+        with self.assertRaises(ValidationError):
+            completed.reference = "CHANGED"
+            completed.save()
+
+    def test_reconciliation_blocks_unmatched_lines_and_closing_difference(self):
+        from treasury.models import BankStatement, BankStatementLine
+        from treasury.reconciliation_services import complete_reconciliation
+        statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="BANK-2026-02", period_start=date(2026, 2, 1),
+            period_end=date(2026, 2, 28), opening_balance=Decimal("100"),
+            closing_balance=Decimal("150"), created_by=self.owner,
+        )
+        BankStatementLine.objects.create(
+            statement=statement, line_date=date(2026, 2, 5), amount=Decimal("40"),
+            description="Unmatched bank charge",
+        )
+        with self.assertRaises(ValidationError):
+            complete_reconciliation(statement.pk, self.owner)
+
+    def test_internal_transfer_can_be_matched_on_both_bank_statements(self):
+        from treasury.models import TreasuryTransfer, BankStatement, BankStatementLine
+        from treasury.services import post_treasury_transfer
+        from treasury.reconciliation_services import match_statement_line
+        bank_gl = Account.objects.create(company=self.company, code="1010", name="Recon Bank", account_type="asset")
+        bank = TreasuryAccount.objects.create(
+            company=self.company, name="Recon Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=bank_gl, currency=self.eur,
+        )
+        transfer = TreasuryTransfer.objects.create(
+            company=self.company, source_account=self.treasury, destination_account=bank,
+            transfer_date=date(2026, 1, 20), amount=Decimal("30"),
+            description="Reconciliation transfer", created_by=self.owner,
+        )
+        post_treasury_transfer(transfer.pk, self.owner)
+        source_statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="SRC-2026-01", period_start=date(2026, 1, 1), period_end=date(2026, 1, 31),
+            opening_balance=Decimal("0"), closing_balance=Decimal("-30"), created_by=self.owner,
+        )
+        dest_statement = BankStatement.objects.create(
+            company=self.company, treasury_account=bank, currency=self.eur,
+            reference="DST-2026-01", period_start=date(2026, 1, 1), period_end=date(2026, 1, 31),
+            opening_balance=Decimal("0"), closing_balance=Decimal("30"), created_by=self.owner,
+        )
+        source_line = BankStatementLine.objects.create(statement=source_statement, line_date=date(2026, 1, 20), amount=Decimal("-30"))
+        dest_line = BankStatementLine.objects.create(statement=dest_statement, line_date=date(2026, 1, 20), amount=Decimal("30"))
+        match_statement_line(source_line.pk, self.owner, transfer_id=transfer.pk)
+        match_statement_line(dest_line.pk, self.owner, transfer_id=transfer.pk)
