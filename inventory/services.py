@@ -68,7 +68,10 @@ def post_stock_movement(*, movement_id, user):
         if balance.quantity < quantity:
             raise ValidationError("الرصيد المخزني غير كافٍ لإتمام الإخراج.")
         valuation_unit_cost = balance.average_unit_cost
-        valuation_total = _money(quantity * valuation_unit_cost, places)
+        valuation_total = (
+            balance.inventory_value if quantity == balance.quantity
+            else _money(quantity * valuation_unit_cost, places)
+        )
         new_quantity = balance.quantity - quantity
         new_value = _money(balance.inventory_value - valuation_total, places)
         if new_value < 0 and abs(new_value) <= Decimal("1").scaleb(-places):
