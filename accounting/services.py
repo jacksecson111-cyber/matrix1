@@ -28,7 +28,7 @@ def _assert_open(entry):
 
 
 @transaction.atomic
-def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, exchange_rate=None, description="", party_id=None):
+def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, exchange_rate=None, description="", party_id=None, use_rate_override=False):
     entry = JournalEntry.objects.select_for_update().select_related("company", "fiscal_year", "period").get(pk=entry_id)
     _assert_open(entry)
     account = entry.company.accounts.filter(pk=account_id, is_active=True, is_group=False, allow_entries=True).first()
@@ -60,7 +60,11 @@ def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, 
                 f"في تاريخ القيد أو قبله ({entry.entry_date}). أضف السعر أولاً من إعدادات العملات."
             )
         rate = stored_rate.rate
-        if exchange_rate not in (None, "") and Decimal(str(exchange_rate)) != rate:
+        if use_rate_override:
+            rate = Decimal(str(exchange_rate))
+            if rate <= 0:
+                raise ValidationError("سعر الصرف المحفوظ للمعاملة يجب أن يكون موجباً.")
+        elif exchange_rate not in (None, "") and Decimal(str(exchange_rate)) != rate:
             raise ValidationError("سعر الصرف المدخل لا يطابق السعر المعتمد المسجل للشركة في تاريخ القيد.")
     if debit:
         debit = _round(debit, currency.decimal_places)
