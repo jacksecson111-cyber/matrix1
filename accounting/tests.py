@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from core.models import Company
-from currencies.models import Currency, CompanyCurrency
+from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from audit.models import AuditLog
 from .models import Account, FiscalYear, AccountingPeriod, JournalEntry
 from .services import add_journal_line, post_journal_entry
@@ -19,6 +19,10 @@ class JournalEngineTests(TestCase):
         self.other_company = Company.objects.create(code="JRN-B", name="Company B", country="US", base_currency="USD", timezone="America/New_York")
         CompanyCurrency.objects.create(company=self.company, currency=self.eur, is_enabled=True, is_default=True)
         CompanyCurrency.objects.create(company=self.company, currency=self.usd, is_enabled=True)
+        ExchangeRate.objects.create(
+            company=self.company, from_currency=self.usd, to_currency=self.eur,
+            rate=Decimal("0.92"), effective_date=date(2026, 1, 1), source="manual",
+        )
         self.cash = Account.objects.create(company=self.company, code="1000", name="Cash", account_type="asset")
         self.sales = Account.objects.create(company=self.company, code="4000", name="Sales", account_type="revenue")
         self.foreign_account = Account.objects.create(company=self.other_company, code="1000", name="Other cash", account_type="asset")
@@ -50,6 +54,24 @@ class JournalEngineTests(TestCase):
         line = add_journal_line(self.entry.pk, self.cash.pk, debit="10", currency_id=self.usd.pk, exchange_rate="0.92")
         self.assertEqual(line.exchange_rate, Decimal("0.92"))
         self.assertEqual(line.base_debit, Decimal("9.20"))
+
+    def test_journal_uses_latest_exchange_rate_on_or_before_entry_date(self):
+        ExchangeRate.objects.create(
+            company=self.company, from_currency=self.usd, to_currency=self.eur,
+            rate=Decimal("0.95"), effective_date=date(2026, 1, 8), source="manual",
+        )
+        line = add_journal_line(
+            self.entry.pk, self.cash.pk, debit="10", currency_id=self.usd.pk,
+        )
+        self.assertEqual(line.exchange_rate, Decimal("0.95"))
+        self.assertEqual(line.base_debit, Decimal("9.50"))
+
+    def test_journal_rejects_unregistered_or_mismatched_exchange_rate(self):
+        with self.assertRaises(ValidationError):
+            add_journal_line(
+                self.entry.pk, self.cash.pk, debit="10", currency_id=self.usd.pk,
+                exchange_rate="0.91",
+            )
 
 
 class AccountingIntegrityRegressionTests(TestCase):
