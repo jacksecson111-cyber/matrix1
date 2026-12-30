@@ -1,0 +1,21 @@
+{% extends "dashboard/base.html" %}
+{% block title %}الأرباح والخسائر · {{ company.name }} · FINORA{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>قائمة الأرباح والخسائر</h1><p class="muted">{{ company.name }} · العملة الأساسية {{ company.base_currency }}</p></div>
+<div class="actions"><a class="btn secondary" href="{% url 'dashboard:income_statement_export' company.id 'excel' %}?from={{ from_date }}&to={{ to_date }}">تصدير Excel</a><a class="btn secondary" href="{% url 'dashboard:income_statement_export' company.id 'word' %}?from={{ from_date }}&to={{ to_date }}">تصدير Word</a></div></div>
+<div class="card"><form method="get" class="form-grid">
+<div><label>من تاريخ</label><input type="date" name="from" value="{{ from_date }}" required></div>
+<div><label>حتى تاريخ</label><input type="date" name="to" value="{{ to_date }}" required></div>
+<div style="align-self:end"><button type="submit">عرض التقرير</button></div>
+</form></div>
+<div class="grid">
+<div class="card"><span class="muted">إجمالي الإيرادات</span><h2>{{ total_revenue }} {{ company.base_currency }}</h2></div>
+<div class="card"><span class="muted">إجمالي المصروفات</span><h2>{{ total_expenses }} {{ company.base_currency }}</h2></div>
+<div class="card"><span class="muted">صافي الربح / (الخسارة)</span><h2>{{ net_profit }} {{ company.base_currency }}</h2></div>
+</div>
+<div class="grid">
+<div class="card" style="overflow:auto"><h2>الإيرادات</h2><table><thead><tr><th>رمز الحساب</th><th>الحساب</th><th>المبلغ</th></tr></thead><tbody>{% for row in revenues %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.amount }}</td></tr>{% empty %}<tr><td colspan="3">لا توجد إيرادات مرحلة في الفترة.</td></tr>{% endfor %}<tr><th colspan="2">الإجمالي</th><th>{{ total_revenue }}</th></tr></tbody></table></div>
+<div class="card" style="overflow:auto"><h2>المصروفات</h2><table><thead><tr><th>رمز الحساب</th><th>الحساب</th><th>المبلغ</th></tr></thead><tbody>{% for row in expenses %}<tr><td>{{ row.code }}</td><td>{{ row.name }}</td><td>{{ row.amount }}</td></tr>{% empty %}<tr><td colspan="3">لا توجد مصروفات مرحلة في الفترة.</td></tr>{% endfor %}<tr><th colspan="2">الإجمالي</th><th>{{ total_expenses }}</th></tr></tbody></table></div>
+</div>
+<div class="card" style="margin-top:18px"><h2>النتيجة المالية للفترة</h2><p class="muted">صافي الربح أو الخسارة = إجمالي الإيرادات − إجمالي المصروفات.</p><h1>{{ net_profit }} {{ company.base_currency }}</h1></div>
+{% endblock %}
