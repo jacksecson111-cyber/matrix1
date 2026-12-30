@@ -1,0 +1,18 @@
+{% extends "dashboard/base.html" %}
+{% block title %}{{ note.title }} · ملاحظات FINORA{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>{{ note.title }}</h1><p class="muted">{{ company.name }} · أنشأها {{ note.author.username }} · {{ note.created_at|date:"Y-m-d H:i" }}</p></div><span class="pill">{% if is_draft %}مسودة قابلة للتعديل{% else %}نهائية — للقراءة فقط{% endif %}</span></div>
+<div class="card">
+{% if is_draft %}
+<form method="post">{% csrf_token %}
+<label>عنوان الملاحظة</label><input name="title" maxlength="160" value="{{ note.title }}" required>
+<label>المحتوى</label><textarea name="content" rows="14">{{ note.content }}</textarea>
+<div class="actions"><button type="submit" name="action" value="save">حفظ المسودة</button></div>
+</form>
+<form method="post" onsubmit="return confirm('سيتم اعتماد الملاحظة وإغلاق التعديل عليها. هل تريد المتابعة؟')">{% csrf_token %}<button type="submit" name="action" value="finalize">اعتماد الملاحظة نهائياً</button></form>
+{% else %}
+<div style="white-space:pre-wrap;line-height:2">{{ note.content }}</div><p class="muted" style="margin-top:18px">تاريخ الاعتماد: {{ note.finalized_at|date:"Y-m-d H:i" }}</p>
+{% endif %}
+</div>
+<div class="actions"><a class="btn secondary" href="{% url 'sales:draft_notes' company.id %}">العودة إلى الملاحظات</a></div>
+{% endblock %}
