@@ -379,3 +379,20 @@ class TreasuryWorkflowTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertFalse(BankStatement.objects.filter(company=self.company, reference="CSV-ROLLBACK-2026").exists())
+
+
+    def test_overlapping_bank_statement_periods_are_rejected(self):
+        from treasury.models import BankStatement
+        BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="OVERLAP-A", period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 31), opening_balance=Decimal("0"),
+            closing_balance=Decimal("0"), created_by=self.owner,
+        )
+        with self.assertRaises(ValidationError):
+            BankStatement.objects.create(
+                company=self.company, treasury_account=self.treasury, currency=self.eur,
+                reference="OVERLAP-B", period_start=date(2026, 1, 15),
+                period_end=date(2026, 2, 15), opening_balance=Decimal("0"),
+                closing_balance=Decimal("0"), created_by=self.owner,
+            )
