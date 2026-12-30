@@ -201,6 +201,12 @@ class InvoiceJournalPostingTests(TestCase):
         self.assertEqual(movement.direction, CashTransaction.Direction.RECEIPT)
         self.assertEqual(movement.status, CashTransaction.Status.POSTED)
         self.assertEqual(movement.amount, Decimal("40"))
+        audit = AuditLog.objects.filter(
+            company=self.company, entity_type="CashTransaction",
+            object_id=str(movement.pk), action=AuditLog.Action.POST,
+        ).first()
+        self.assertIsNotNone(audit)
+        self.assertEqual(audit.changes["payment"], payment.pk)
         self.assertEqual(post_payment_to_journal(payment.pk, self.user).pk, entry.pk)
         self.assertEqual(CashTransaction.objects.filter(journal_entry=entry).count(), 1)
 
