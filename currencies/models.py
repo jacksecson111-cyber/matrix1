@@ -40,6 +40,10 @@ class CompanyCurrency(models.Model):
             models.UniqueConstraint(fields=["company"], condition=Q(is_default=True), name="one_default_currency_per_company"),
         ]
 
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
     def clean(self):
         super().clean()
         if self.is_default and not self.is_enabled:
@@ -82,6 +86,10 @@ class ExchangeRate(models.Model):
             raise ValidationError({"from_currency": "العملة المصدر غير مفعلة لهذه الشركة."})
         if not enabled.filter(currency_id=self.to_currency_id).exists():
             raise ValidationError({"to_currency": "العملة الهدف غير مفعلة لهذه الشركة."})
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.company} | {self.from_currency.code} → {self.to_currency.code}: {self.rate}"
