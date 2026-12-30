@@ -118,3 +118,45 @@ class CompanyViewIsolationTests(TestCase):
         )
         self.client.force_login(admin)
         self.assertEqual(self.client.get(reverse("dashboard:company_overview", args=[self.company_b.pk])).status_code, 200)
+
+
+from currencies.models import Currency, CompanyCurrency
+
+
+class CompanyCreationWorkflowTests(TestCase):
+    def test_owner_can_create_an_isolated_company_with_financial_periods(self):
+        user = get_user_model().objects.create_user(
+            username="first_owner", password="Strong-test-pass-928!",
+        )
+        currency = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        self.client.force_login(user)
+
+        response = self.client.post(reverse("dashboard:company_create"), {
+            "code": "FIN-IT-01",
+            "name": "شركة اختبار أوروبية",
+            "country": "IT",
+            "base_currency": currency.code,
+            "timezone": "Europe/Rome",
+            "legal_name": "FINORA Test SRL",
+            "tax_number": "TEST-IT-001",
+        })
+
+        company = Company.objects.get(code="FIN-IT-01")
+        self.assertRedirects(
+            response,
+            reverse("dashboard:company_overview", args=[company.pk]),
+        )
+        self.assertTrue(
+            CompanyMembership.objects.filter(
+                company=company, user=user, role=CompanyMembership.OWNER, is_active=True,
+            ).exists()
+        )
+        self.assertTrue(
+            CompanyCurrency.objects.filter(
+                company=company, currency=currency, is_enabled=True, is_default=True,
+            ).exists()
+        )
+        fiscal_year = FiscalYear.objects.get(company=company)
+        self.assertEqual(fiscal_year.periods.count(), 12)
+        self.assertEqual(fiscal_year.start_date, date(date.today().year, 1, 1))
+        self.assertEqual(fiscal_year.end_date, date(date.today().year, 12, 31))
