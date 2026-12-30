@@ -451,3 +451,126 @@ def trial_balance_export_word(request, company_id):
     response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
     response["Content-Disposition"] = f'attachment; filename="FINORA-trial-balance-{company.pk}.docx"'
     return response
+
+
+def _account_ledger_data(company, account, start_date=None, end_date=None):
+    lines = JournalLine.objects.filter(
+        entry__company=company,
+        entry__status=JournalEntry.Status.POSTED,
+        account=account,
+    ).select_related("entry", "party", "currency").order_by(
+        "entry__entry_date", "entry__entry_number", "pk"
+    )
+    if end_date:
+        lines = lines.filter(entry__entry_date__lte=end_date)
+    opening = Decimal("0")
+    if start_date:
+        opening = sum(
+            (row["debit"] - row["credit"] for row in lines.filter(
+                entry__entry_date__lt=start_date
+            ).aggregate(debit=Sum("base_debit"), credit=Sum("base_credit")).values()),
+            Decimal("0"),
+        )
+        lines = lines.filter(entry__entry_date__gte=start_date)
+    balance = opening
+    rows = []
+    for line in lines:
+        movement = line.base_debit - line.base_credit
+        balance += movement
+        rows.append({
+            "date": line.entry.entry_date,
+            "entry_number": line.entry.entry_number,
+            "reference": line.entry.reference,
+            "description": line.description or line.entry.description,
+            "party": line.party.name if line.party_id else "",
+            "debit": line.base_debit,
+            "credit": line.base_credit,
+            "movement": movement,
+            "balance": balance,
+        })
+    return opening, rows, balance
+
+
+@login_required
+def general_ledger(request, company_id):
+    company, membership = _company_access(request, company_id)
+    accounts = Account.objects.filter(company=company, is_active=True, is_group=False).order_by("code")
+    account_id = request.GET.get("account", "").strip()
+    account = None
+    opening = closing = Decimal("0")
+    rows = []
+    start_raw = request.GET.get("from", "").strip()
+    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    start_date = parse_date(start_raw) if start_raw else None
+    end_date = parse_date(end_raw)
+    if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
+        return HttpResponse("نطاق التاريخ غير صالح.", status=400)
+    if account_id:
+        account = get_object_or_404(accounts, pk=account_id)
+        opening, rows, closing = _account_ledger_data(company, account, start_date, end_date)
+    return render(request, "dashboard/general_ledger.html", {
+        "company": company, "accounts": accounts, "selected_account": account,
+        "opening": opening, "rows": rows, "closing": closing,
+        "from_date": start_raw, "to_date": end_raw,
+    })
+
+
+@login_required
+def general_ledger_export(request, company_id, file_type):
+    company, _membership = _company_access(request, company_id)
+    account = get_object_or_404(
+        Account, pk=request.GET.get("account"), company=company,
+        is_active=True, is_group=False,
+    )
+    start_raw = request.GET.get("from", "").strip()
+    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    start_date = parse_date(start_raw) if start_raw else None
+    end_date = parse_date(end_raw)
+    if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
+        return HttpResponse("نطاق التاريخ غير صالح.", status=400)
+    opening, rows, closing = _account_ledger_data(company, account, start_date, end_date)
+    if file_type == "excel":
+        from openpyxl import Workbook
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "دفتر الأستاذ"
+        sheet.sheet_view.rightToLeft = True
+        sheet.append(["FINORA — دفتر الأستاذ"])
+        sheet.append(["الشركة", company.name])
+        sheet.append(["الحساب", str(account)])
+        sheet.append(["من", start_raw or "بداية السجلات"])
+        sheet.append(["إلى", end_raw])
+        sheet.append(["الرصيد الافتتاحي", opening])
+        sheet.append(["التاريخ", "رقم القيد", "المرجع", "البيان", "الطرف", "مدين أساسي", "دائن أساسي", "الحركة", "الرصيد"])
+        for row in rows:
+            sheet.append([row["date"].isoformat(), row["entry_number"], row["reference"], row["description"], row["party"], row["debit"], row["credit"], row["movement"], row["balance"]])
+        sheet.append(["", "", "", "", "", "", "", "الرصيد الختامي", closing])
+        output = BytesIO()
+        workbook.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-ledger-{account.pk}.xlsx"'
+        return response
+    if file_type == "word":
+        from docx import Document
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+        document = Document()
+        document.add_heading("FINORA — دفتر الأستاذ", 0)
+        document.add_paragraph(f"الشركة: {company.name}")
+        document.add_paragraph(f"الحساب: {account}")
+        document.add_paragraph(f"الرصيد الافتتاحي: {opening} {company.base_currency}")
+        table = document.add_table(rows=1, cols=8)
+        table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        for cell, label in zip(table.rows[0].cells, ["التاريخ", "القيد", "المرجع", "البيان", "الطرف", "مدين", "دائن", "الرصيد"]):
+            cell.text = label
+        for row in rows:
+            cells = table.add_row().cells
+            values = [row["date"].isoformat(), str(row["entry_number"] or ""), row["reference"], row["description"], row["party"], str(row["debit"]), str(row["credit"]), str(row["balance"])]
+            for cell, value in zip(cells, values):
+                cell.text = value
+        document.add_paragraph(f"الرصيد الختامي: {closing} {company.base_currency}")
+        output = BytesIO()
+        document.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-ledger-{account.pk}.docx"'
+        return response
+    return HttpResponse("نوع التصدير غير مدعوم.", status=400)
