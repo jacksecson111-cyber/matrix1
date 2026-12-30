@@ -9,7 +9,10 @@ from .services import post_invoice_to_journal, post_payment_to_journal
 from core.models import Company, CompanyMembership
 from parties.models import Party
 from currencies.models import Currency, CompanyCurrency
-from .models import Invoice, InvoiceLine, Payment, InvoiceAccountingProfile
+from .models import Invoice, InvoiceLine, Payment, InvoiceAccountingProfile, DraftNote
+from io import BytesIO
+from openpyxl import load_workbook
+from docx import Document
 
 class InvoiceIsolationTests(TestCase):
     def setUp(self):
@@ -241,3 +244,75 @@ class InvoicePrintAccessTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(f"/companies/{self.company.pk}/sales/{foreign_invoice.pk}/print/")
         self.assertEqual(response.status_code, 404)
+
+
+    def test_invoice_register_exports_company_scoped_excel(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        foreign_party = Party.objects.create(company=self.other, code="P-3", name="Foreign Excel", kind=Party.Kind.CUSTOMER)
+        Invoice.objects.create(company=self.other, party=foreign_party, currency=self.eur, kind=Invoice.Kind.SALES, number=88, issue_date=date(2026, 12, 2))
+        self.client.force_login(self.user)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/export/excel/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        workbook = load_workbook(BytesIO(response.content), read_only=True)
+        values = list(workbook.active.values)
+        self.assertIn("عميل الطباعة", [row[3] for row in values[1:]])
+        self.assertNotIn("Foreign Excel", [row[3] for row in values[1:]])
+
+    def test_invoice_register_exports_word_document(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        self.client.force_login(self.user)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/export/word/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        document = Document(BytesIO(response.content))
+        self.assertIn("عميل الطباعة", " ".join(cell.text for row in document.tables[0].rows for cell in row.cells))
+
+    def test_individual_invoice_exports_word_document(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        self.client.force_login(self.user)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/{self.invoice.pk}/word/")
+        self.assertEqual(response.status_code, 200)
+        document = Document(BytesIO(response.content))
+        body = " ".join(p.text for p in document.paragraphs) + " " + " ".join(cell.text for row in document.tables[0].rows for cell in row.cells)
+        self.assertIn("خدمة محاسبية", body)
+        self.assertIn("50.0000", body)
+
+    def test_draft_notes_can_be_saved_and_finalized_but_not_edited_afterwards(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.OWNER)
+        self.client.force_login(self.user)
+        response = self.client.post(
+            f"/companies/{self.company.pk}/sales/notes/",
+            {"title": "متابعة العميل", "content": "مراجعة المستندات الأسبوع القادم"},
+        )
+        self.assertEqual(response.status_code, 302)
+        note = DraftNote.objects.get(company=self.company, title="متابعة العميل")
+        self.assertEqual(note.status, DraftNote.Status.DRAFT)
+        response = self.client.post(
+            f"/companies/{self.company.pk}/sales/notes/{note.pk}/",
+            {"action": "save", "title": "متابعة العميل المعدلة", "content": "تحديث المسودة"},
+        )
+        self.assertEqual(response.status_code, 302)
+        note.refresh_from_db()
+        self.assertEqual(note.content, "تحديث المسودة")
+        response = self.client.post(
+            f"/companies/{self.company.pk}/sales/notes/{note.pk}/",
+            {"action": "finalize"},
+        )
+        self.assertEqual(response.status_code, 302)
+        note.refresh_from_db()
+        self.assertEqual(note.status, DraftNote.Status.FINALIZED)
+        self.assertIsNotNone(note.finalized_at)
+        with self.assertRaises(ValidationError):
+            note.content = "محاولة تغيير بعد الاعتماد"
+            note.save()
+
+    def test_viewer_cannot_create_or_open_draft_notes(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        self.client.force_login(self.user)
+        response = self.client.post(
+            f"/companies/{self.company.pk}/sales/notes/",
+            {"title": "غير مسموح", "content": "محتوى"},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(DraftNote.objects.filter(company=self.company).count(), 0)
