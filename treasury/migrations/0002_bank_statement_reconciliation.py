@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
-        ("treasury", "0001_initial"),
+        ("treasury", "0003_treasurytransfer"),
         ("core", "0003_company_details_and_branch"),
         ("currencies", "0002_company_scoped_currencies"),
     ]
