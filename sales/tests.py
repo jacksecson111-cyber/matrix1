@@ -173,4 +173,4 @@ class InvoiceJournalPostingTests(TestCase):
             },
         )
         self.assertEqual(response.status_code, 403)
-        self.assertFalse(InvoiceAccountingProfile.objects.filter(company=self.company).exists())
+        self.assertEqual(InvoiceAccountingProfile.objects.get(company=self.company).receivable_account_id, self.ar.pk)
