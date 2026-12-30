@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-header">
+  <div>
+    <h1>كشف حساب الطرف</h1>
+    <p>{{ party.name }} · {{ party.get_kind_display() }} · {{ company.name }}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{% url 'sales:party_statement_export_excel' company.id party.id %}?from={{ from_date }}&to={{ to_date }}">تصدير Excel</a>
+    <a class="btn" href="{% url 'sales:party_statement_export_word' company.id party.id %}?from={{ from_date }}&to={{ to_date }}">تصدير Word</a>
+  </div>
+</section>
+<form method="get" class="filters">
+  <label>من <input type="date" name="from" value="{{ from_date }}"></label>
+  <label>إلى <input type="date" name="to" value="{{ to_date }}"></label>
+  <button type="submit">تطبيق</button>
+</form>
+<div class="summary-grid">
+  <article class="card"><span>الرصيد الافتتاحي</span><strong>{{ opening }} {{ company.base_currency }}</strong></article>
+  <article class="card"><span>{{ balance_label }}</span><strong>{{ closing }} {{ company.base_currency }}</strong></article>
+</div>
+<div class="table-wrap">
+<table>
+<thead><tr><th>التاريخ</th><th>رقم القيد</th><th>المرجع</th><th>البيان</th><th>الحساب</th><th>العملة</th><th>مدين أصلي</th><th>دائن أصلي</th><th>مدين أساسي</th><th>دائن أساسي</th><th>الرصيد الأساسي</th></tr></thead>
+<tbody>
+{% for row in rows %}
+<tr>
+<td>{{ row.date }}</td><td>{{ row.entry_number|default:"—" }}</td><td>{{ row.reference|default:"—" }}</td><td>{{ row.description }}</td><td>{{ row.account }}</td><td>{{ row.currency }}</td><td>{{ row.debit }}</td><td>{{ row.credit }}</td><td>{{ row.base_debit }}</td><td>{{ row.base_credit }}</td><td>{{ row.balance }}</td>
+</tr>
+{% empty %}<tr><td colspan="11">لا توجد حركات مرحّلة لهذا الطرف ضمن الفترة المحددة.</td></tr>{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}
