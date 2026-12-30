@@ -10,6 +10,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from core.models import Company, CompanyMembership
 from currencies.models import CompanyCurrency, Currency, ExchangeRate
 from parties.models import Party
+from accounting.models import Account
+from .models import InvoiceAccountingProfile
 from .models import Invoice, InvoiceLine, Payment
 from .services import post_invoice_to_journal
 
@@ -158,4 +160,63 @@ def invoice_detail(request, company_id, invoice_id):
         "payments": invoice.payments.all(), "editable": editable, "can_edit": can_edit,
         "can_pay": can_edit and invoice.status == Invoice.Status.ISSUED and invoice.balance_due > 0,
         "today": date.today().isoformat(),
+    })
+
+
+@login_required
+def invoice_accounting_settings(request, company_id):
+    company, can_edit = _scope(request, company_id)
+    if not can_edit:
+        return HttpResponseForbidden("صلاحية العرض فقط.")
+    expected = {
+        "receivable_account": "asset",
+        "payable_account": "liability",
+        "sales_revenue_account": "revenue",
+        "purchase_expense_account": "expense",
+        "output_tax_account": "liability",
+        "input_tax_account": "asset",
+        "cash_account": "asset",
+    }
+    accounts = {
+        field: Account.objects.filter(
+            company=company, account_type=account_type, is_active=True,
+            is_group=False, allow_entries=True
+        ).order_by("code")
+        for field, account_type in expected.items()
+    }
+    profile = InvoiceAccountingProfile.objects.filter(company=company).first()
+    if request.method == "POST":
+        try:
+            values = {}
+            for field in expected:
+                raw = request.POST.get(field, "").strip()
+                if not raw and field in {"output_tax_account", "input_tax_account", "cash_account"}:
+                    values[field] = None
+                    continue
+                account = accounts[field].filter(pk=raw).first()
+                if account is None:
+                    raise ValidationError(f"اختر حساباً صالحاً للشركة للحقل: {field}")
+                values[field] = account
+            if profile is None:
+                profile = InvoiceAccountingProfile(company=company, **values)
+            else:
+                for field, value in values.items():
+                    setattr(profile, field, value)
+            profile.full_clean()
+            profile.save()
+            messages.success(request, "تم حفظ ربط الحسابات المحاسبية لهذه الشركة.")
+            return redirect("sales:invoice_accounting_settings", company_id=company.pk)
+        except (ValidationError, IntegrityError, ValueError) as exc:
+            messages.error(request, str(exc))
+    return render(request, "sales/accounting_settings.html", {
+        "company": company, "profile": profile, "accounts": accounts,
+        "field_labels": {
+            "receivable_account": "حساب العملاء / الذمم المدينة",
+            "payable_account": "حساب الموردين / الذمم الدائنة",
+            "sales_revenue_account": "حساب إيرادات المبيعات",
+            "purchase_expense_account": "حساب المشتريات والمصروفات",
+            "output_tax_account": "حساب ضريبة المخرجات (اختياري)",
+            "input_tax_account": "حساب ضريبة المدخلات (اختياري)",
+            "cash_account": "حساب الصندوق (مطلوب عند تفعيل ترحيل الدفعات)",
+        },
     })
