@@ -1,0 +1,22 @@
+{% extends "dashboard/base.html" %}
+{% block title %}دفتر الأستاذ · {{ company.name }} · FINORA{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>دفتر الأستاذ</h1><p class="muted">{{ company.name }} · العملة الأساسية {{ company.base_currency }}</p></div></div>
+<div class="card">
+<form method="get" class="form-grid">
+<div><label>الحساب</label><select name="account" required><option value="">اختر الحساب</option>{% for account in accounts %}<option value="{{ account.id }}" {% if selected_account.id == account.id %}selected{% endif %}>{{ account.code }} — {{ account.name }}</option>{% endfor %}</select></div>
+<div><label>من تاريخ</label><input type="date" name="from" value="{{ from_date }}"></div>
+<div><label>حتى تاريخ</label><input type="date" name="to" value="{{ to_date }}" required></div>
+<div style="align-self:end"><button type="submit">عرض دفتر الأستاذ</button></div>
+</form>
+</div>
+{% if selected_account %}
+<div class="page-head" style="margin-top:22px"><div><h2>{{ selected_account.code }} — {{ selected_account.name }}</h2><p class="muted">الرصيد الافتتاحي: {{ opening }} {{ company.base_currency }} · الرصيد الختامي: {{ closing }} {{ company.base_currency }}</p></div>
+<div class="actions"><a class="btn secondary" href="{% url 'dashboard:general_ledger_export' company.id 'excel' %}?account={{ selected_account.id }}&from={{ from_date }}&to={{ to_date }}">تصدير Excel</a><a class="btn secondary" href="{% url 'dashboard:general_ledger_export' company.id 'word' %}?account={{ selected_account.id }}&from={{ from_date }}&to={{ to_date }}">تصدير Word</a></div></div>
+<div class="card" style="overflow:auto"><table><thead><tr><th>التاريخ</th><th>رقم القيد</th><th>المرجع</th><th>البيان</th><th>الطرف</th><th>مدين أساسي</th><th>دائن أساسي</th><th>الحركة</th><th>الرصيد</th></tr></thead><tbody>
+<tr><td colspan="7">الرصيد الافتتاحي</td><td>—</td><td>{{ opening }}</td></tr>
+{% for row in rows %}<tr><td>{{ row.date }}</td><td>{{ row.entry_number|default:"—" }}</td><td>{{ row.reference|default:"—" }}</td><td>{{ row.description }}</td><td>{{ row.party|default:"—" }}</td><td>{{ row.debit }}</td><td>{{ row.credit }}</td><td>{{ row.movement }}</td><td>{{ row.balance }}</td></tr>{% empty %}<tr><td colspan="9">لا توجد حركات مرحلة لهذا الحساب ضمن الفترة.</td></tr>{% endfor %}
+<tr><th colspan="8">الرصيد الختامي</th><th>{{ closing }} {{ company.base_currency }}</th></tr>
+</tbody></table></div>
+{% else %}<div class="empty"><h2>اختر حساباً لعرض دفتر الأستاذ</h2><p>يعرض التقرير الحركات المرحلة فقط، مع الرصيد الافتتاحي والختامي.</p></div>{% endif %}
+{% endblock %}
