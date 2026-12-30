@@ -6,8 +6,8 @@
 <p class="muted">يجب اختيار حسابات من دليل هذه الشركة فقط. الحسابات التجميعية وغير النشطة لا تظهر هنا. الحسابات الضريبية اختيارية ما لم تتضمن الفاتورة ضريبة. يلزم حساب الصندوق قبل ترحيل الدفعات.</p>
 <form method="post">{% csrf_token %}
 <div class="form-grid">
-{% for field, label in field_labels.items %}
-<div><label for="{{ field }}">{{ label }}</label><select id="{{ field }}" name="{{ field }}" {% if field != "output_tax_account" and field != "input_tax_account" and field != "cash_account" %}required{% endif %}><option value="">— اختر الحساب —</option>{% for account in accounts|get_item:field %}<option value="{{ account.pk }}" {% if profile and account.pk == profile|get_attr:field|default_if_none:0 %}selected{% endif %}>{{ account.code }} · {{ account.name }}</option>{% endfor %}</select></div>
+{% for field in account_fields %}
+<div><label for="{{ field.name }}">{{ field.label }}</label><select id="{{ field.name }}" name="{{ field.name }}" {% if field.required %}required{% endif %}><option value="">— اختر الحساب —</option>{% for account in field.options %}<option value="{{ account.pk }}" {% if account.pk == field.selected_id %}selected{% endif %}>{{ account.code }} · {{ account.name }}</option>{% endfor %}</select></div>
 {% endfor %}
 </div>
 <button type="submit">حفظ ربط الحسابات</button>
