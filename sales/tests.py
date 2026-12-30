@@ -204,6 +204,43 @@ class InvoiceJournalPostingTests(TestCase):
         self.assertEqual(post_payment_to_journal(payment.pk, self.user).pk, entry.pk)
         self.assertEqual(CashTransaction.objects.filter(journal_entry=entry).count(), 1)
 
+    def test_purchase_payment_creates_linked_treasury_payment_movement(self):
+        supplier = Party.objects.create(
+            company=self.company, code="SUP-PAY", name="Supplier",
+            kind=Party.Kind.SUPPLIER,
+        )
+        bank_gl = Account.objects.create(
+            company=self.company, code="1002", name="Supplier Payment Bank",
+            account_type="asset",
+        )
+        bank = TreasuryAccount.objects.create(
+            company=self.company, name="Supplier Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=bank_gl, currency=self.eur,
+        )
+        invoice = Invoice.objects.create(
+            company=self.company, party=supplier, currency=self.eur,
+            kind=Invoice.Kind.PURCHASE, number=13, issue_date=date(2026,1,5),
+        )
+        InvoiceLine.objects.create(
+            invoice=invoice, description="Office supplies", quantity=1,
+            unit_price=Decimal("75"),
+        )
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        post_invoice_to_journal(invoice.pk, self.user)
+        payment = Payment.objects.create(
+            invoice=invoice, treasury_account=bank,
+            payment_date=date(2026,1,9), amount=Decimal("25"),
+        )
+        entry = post_payment_to_journal(payment.pk, self.user)
+        movement = CashTransaction.objects.get(journal_entry=entry)
+        self.assertEqual(movement.direction, CashTransaction.Direction.PAYMENT)
+        self.assertEqual(movement.counterpart_account_id, self.ap.pk)
+        self.assertEqual(movement.treasury_account_id, bank.pk)
+        self.assertEqual(movement.party_id, supplier.pk)
+        self.assertEqual(movement.amount, Decimal("25"))
+
     def test_payment_rejects_treasury_account_from_another_company(self):
         foreign_gl = Account.objects.create(company=Company.objects.create(
             code="POST-F", name="Foreign", country="IT", base_currency="EUR",
