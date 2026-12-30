@@ -42,6 +42,13 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.AddConstraint(
+            model_name="stockbalance",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("quantity__gt", 0)) | models.Q(("inventory_value", 0), ("average_unit_cost", 0)),
+                name="inventory_empty_balance_zero_value",
+            ),
+        ),
+        migrations.AddConstraint(
             model_name="stockmovement",
             constraint=models.CheckConstraint(
                 condition=models.Q(("valuation_exchange_rate__gt", 0))
