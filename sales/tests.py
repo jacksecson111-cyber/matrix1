@@ -445,6 +445,8 @@ class ReceivablesPayablesAgingTests(TestCase):
         invoice.save()
         post_invoice_to_journal(invoice.pk, self.user)
         payment = Payment.objects.create(invoice=invoice, payment_date=date(2026,1,8), amount=40)
+        self.assertEqual(invoice.paid_total, Decimal("0"))
+        self.assertEqual(invoice.balance_due, Decimal("100.0000"))
         self.client.force_login(self.viewer)
         url = f"/companies/{self.company.pk}/sales/reports/aging/"
         response = self.client.get(url, {"as_of": "2026-03-17"})
@@ -452,6 +454,9 @@ class ReceivablesPayablesAgingTests(TestCase):
         self.assertContains(response, "100,0000")
         self.assertContains(response, "45")
         post_payment_to_journal(payment.pk, self.user)
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.paid_total, Decimal("40.0000"))
+        self.assertEqual(invoice.balance_due, Decimal("60.0000"))
         response = self.client.get(url, {"as_of": "2026-03-17"})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "60,0000")
