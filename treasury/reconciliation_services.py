@@ -69,13 +69,13 @@ def reconciliation_differences(statement):
         status=CashTransaction.Status.POSTED,
         transaction_date__range=(statement.period_start, statement.period_end),
     )
-    unmatched_cash = posted_cash.filter(statement_match__isnull=True)
+    unmatched_cash = posted_cash.exclude(statement_match__statement=statement)
     posted_transfers = TreasuryTransfer.objects.filter(
         company=statement.company, status=TreasuryTransfer.Status.POSTED,
         transfer_date__range=(statement.period_start, statement.period_end),
     ).filter(Q(source_account=account) | Q(destination_account=account))
     unmatched_transfers = posted_transfers.exclude(
-        statement_matches__statement__treasury_account=account,
+        statement_matches__statement=statement,
     )
     statement_total = statement.lines.exclude(status=BankStatementLine.Status.IGNORED).aggregate(total=Sum("amount"))["total"] or Decimal("0")
     calculated_closing = statement.opening_balance + statement_total
