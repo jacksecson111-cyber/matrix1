@@ -274,7 +274,7 @@ class TreasuryWorkflowTests(TestCase):
         self.client.force_login(self.owner)
         upload = SimpleUploadedFile(
             "bank.csv",
-            "date,amount,description,reference,running_balance\\n2026-01-15,125.00,Customer deposit,EXT-1,225.00\\n".encode("utf-8"),
+            ("date,amount,description,reference,running_balance" + chr(10) + "2026-01-15,125.00,Customer deposit,EXT-1,225.00" + chr(10)).encode("utf-8"),
             content_type="text/csv",
         )
         response = self.client.post(
