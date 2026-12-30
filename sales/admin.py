@@ -12,7 +12,7 @@ class InvoiceLineInline(admin.TabularInline):
 class InvoiceAdmin(admin.ModelAdmin):
     list_display = ("id", "company", "kind", "number", "party", "issue_date", "grand_total", "currency", "status")
     list_filter = ("company", "kind", "status", "currency")
-    search_fields = ("number", "party__name", "reference")
+    search_fields = ("number", "party__name")
     readonly_fields = ("subtotal", "discount_total", "tax_total", "grand_total", "exchange_rate", "created_at", "updated_at")
     inlines = [InvoiceLineInline]
 
