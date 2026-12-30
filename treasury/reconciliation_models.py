@@ -86,15 +86,7 @@ class BankStatementLine(models.Model):
         ordering = ["line_date", "id"]
         constraints = [
             models.CheckConstraint(condition=Q(amount__gt=0) | Q(amount__lt=0), name="bank_statement_line_amount_nonzero"),
-            models.CheckConstraint(
-                condition=(
-                    Q(status="unmatched", matched_transaction__isnull=True, matched_transfer__isnull=True, ignore_reason="")
-                    | Q(status="matched", matched_transaction__isnull=False, matched_transfer__isnull=True)
-                    | Q(status="matched", matched_transaction__isnull=True, matched_transfer__isnull=False)
-                    | Q(status="ignored", matched_transaction__isnull=True, matched_transfer__isnull=True)
-                ),
-                name="bank_statement_line_match_state_valid",
-            ),
+
         ]
 
     def clean(self):
