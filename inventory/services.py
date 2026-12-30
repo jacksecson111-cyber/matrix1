@@ -11,8 +11,10 @@ def post_stock_movement(*, movement_id, user):
     movement = StockMovement.objects.select_for_update().select_related(
         "company", "warehouse", "item"
     ).get(pk=movement_id)
+    if movement.status == StockMovement.Status.POSTED:
+        return movement
     if movement.status != StockMovement.Status.DRAFT:
-        raise ValidationError("حركة المخزون ليست مسودة.")
+        raise ValidationError("حالة حركة المخزون غير صالحة.")
     if not movement.warehouse.is_active or not movement.item.is_active:
         raise ValidationError("المستودع أو الصنف غير نشط.")
     if not movement.item.track_stock or movement.item.kind != Item.Kind.PRODUCT:
