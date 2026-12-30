@@ -23,6 +23,7 @@ class InventoryWorkflowTests(TestCase):
         CompanyMembership.objects.create(company=self.company, user=self.owner, role=CompanyMembership.OWNER)
         CompanyMembership.objects.create(company=self.company, user=self.viewer, role=CompanyMembership.VIEWER)
         self.eur = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        CompanyCurrency.objects.create(company=self.company, currency=self.eur, is_enabled=True, is_default=True)
         self.warehouse = Warehouse.objects.create(company=self.company, code="WH1", name="Main Warehouse")
         self.item = Item.objects.create(company=self.company, code="SKU-1", name="Test item")
     
