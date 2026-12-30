@@ -28,7 +28,7 @@ def _assert_open(entry):
 
 
 @transaction.atomic
-def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, exchange_rate=None, description=""):
+def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, exchange_rate=None, description="", party_id=None):
     entry = JournalEntry.objects.select_for_update().select_related("company", "fiscal_year", "period").get(pk=entry_id)
     _assert_open(entry)
     account = entry.company.accounts.filter(pk=account_id, is_active=True, is_group=False, allow_entries=True).first()
@@ -72,7 +72,13 @@ def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, 
         base_credit = _round(credit * rate, base_currency.decimal_places)
         base_debit = Decimal("0")
         debit = Decimal("0")
-    line = JournalLine(entry=entry, account=account, currency=currency, exchange_rate=rate, debit=debit, credit=credit, base_debit=base_debit, base_credit=base_credit, description=description)
+    party = None
+    if party_id not in (None, ""):
+        from parties.models import Party
+        party = Party.objects.filter(pk=party_id, company=entry.company).first()
+        if party is None:
+            raise ValidationError("الطرف غير متاح لهذه الشركة.")
+    line = JournalLine(entry=entry, account=account, party=party, currency=currency, exchange_rate=rate, debit=debit, credit=credit, base_debit=base_debit, base_credit=base_credit, description=description)
     line.full_clean()
     line.save()
     return line
