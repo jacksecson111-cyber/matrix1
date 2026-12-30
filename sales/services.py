@@ -149,8 +149,11 @@ def post_invoice_to_journal(invoice_id, user):
             add_journal_line(entry.pk, profile.inventory_account_id,
                              credit=stock_cost_total, currency_id=None,
                              description="تخفيض قيمة المخزون")
-    elif invoice.kind == Invoice.Kind.PURCHASE':
+    elif invoice.kind == Invoice.Kind.PURCHASE:
+        for movement in stock_movements:
+            post_stock_movement(movement_id=movement.pk, user=user)
 
+    return post_journal_entry(entry.pk, user)
 
 @transaction.atomic
 def post_payment_to_journal(payment_id, user):
