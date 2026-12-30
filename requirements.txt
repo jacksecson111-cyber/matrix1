@@ -2,3 +2,5 @@ Django==5.2.20
 dj-database-url==2.3.0
 psycopg[binary]==3.2.6
 whitenoise==6.9.0
+openpyxl==3.1.5
+python-docx==1.1.2
