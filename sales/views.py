@@ -11,6 +11,7 @@ from core.models import Company, CompanyMembership
 from currencies.models import CompanyCurrency, Currency, ExchangeRate
 from parties.models import Party
 from accounting.models import Account
+from audit.models import AuditLog
 from .models import InvoiceAccountingProfile
 from .models import Invoice, InvoiceLine, Payment
 from .services import post_invoice_to_journal, post_payment_to_journal
@@ -203,14 +204,35 @@ def invoice_accounting_settings(request, company_id):
                 if account is None:
                     raise ValidationError(f"اختر حساباً صالحاً للشركة للحقل: {field}")
                 values[field] = account
-            if profile is None:
-                profile = InvoiceAccountingProfile(company=company, **values)
-            else:
-                for field, value in values.items():
-                    setattr(profile, field, value)
-            profile.full_clean()
-            profile.save()
-            messages.success(request, "تم حفظ ربط الحسابات المحاسبية لهذه الشركة.")
+            reason = request.POST.get("reason", "").strip()
+            if not reason:
+                raise ValidationError("اذكر سبب إنشاء أو تعديل ربط الحسابات.")
+            old_values = {
+                field: getattr(profile, f"{field}_id", None)
+                for field in expected
+            } if profile else {}
+            with transaction.atomic():
+                if profile is None:
+                    profile = InvoiceAccountingProfile(company=company, **values)
+                    action = AuditLog.Action.CREATE
+                else:
+                    for field, value in values.items():
+                        setattr(profile, field, value)
+                    action = AuditLog.Action.UPDATE
+                profile.full_clean()
+                profile.save()
+                AuditLog.objects.create(
+                    company=company, user=request.user, action=action,
+                    entity_type="InvoiceAccountingProfile", object_id=str(profile.pk),
+                    object_label=f"ربط حسابات الفواتير — {company.name}",
+                    changes={
+                        field: {"old": old_values.get(field), "new": getattr(profile, f"{field}_id")}
+                        for field in expected
+                        if old_values.get(field) != getattr(profile, f"{field}_id")
+                    },
+                    reason=reason,
+                )
+            messages.success(request, "تم حفظ ربط الحسابات المحاسبية وتسجيل التغيير في سجل التدقيق.")
             return redirect("sales:invoice_accounting_settings", company_id=company.pk)
         except (ValidationError, IntegrityError, ValueError) as exc:
             messages.error(request, str(exc))
