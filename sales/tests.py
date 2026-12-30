@@ -123,6 +123,8 @@ class InvoiceJournalPostingTests(TestCase):
         lines = list(entry.lines.all())
         self.assertEqual(sum((line.base_debit for line in lines), Decimal("0")), Decimal("99.0000"))
         self.assertEqual(sum((line.base_credit for line in lines), Decimal("0")), Decimal("99.0000"))
+        receivable_line = next(line for line in lines if line.account_id == self.ar.pk)
+        self.assertEqual(receivable_line.party_id, self.party.pk)
         self.assertEqual(post_invoice_to_journal(invoice.pk, self.user).pk, entry.pk)
 
     def test_taxed_invoice_requires_tax_account_mapping(self):
@@ -152,6 +154,8 @@ class InvoiceJournalPostingTests(TestCase):
         lines = list(entry.lines.all())
         self.assertEqual(sum((line.base_debit for line in lines), Decimal("0")), Decimal("40.0000"))
         self.assertEqual(sum((line.base_credit for line in lines), Decimal("0")), Decimal("40.0000"))
+        receivable_line = next(line for line in lines if line.account_id == self.ar.pk)
+        self.assertEqual(receivable_line.party_id, self.party.pk)
         self.assertEqual(post_payment_to_journal(payment.pk, self.user).pk, entry.pk)
 
     def test_payment_cannot_post_before_invoice_journal(self):
@@ -350,3 +354,22 @@ class InvoicePrintAccessTests(TestCase):
         self.assertNotContains(response, "Foreign Report Party")
         self.assertContains(response, "EUR")
         self.assertNotContains(response, str(later_invoice.number))
+
+    def test_customer_statement_uses_posted_party_lines_and_company_scope(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, number=77, issue_date=date(2026,1,5))
+        InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=Decimal("100"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        post_invoice_to_journal(invoice.pk, self.user)
+        payment = Payment.objects.create(invoice=invoice, payment_date=date(2026,1,8), amount=Decimal("40"))
+        post_payment_to_journal(payment.pk, self.user)
+        self.client.force_login(self.user)
+        response = self.client.get(f"/companies/{self.company.pk}/sales/parties/{self.party.pk}/statement/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Customer")
+        self.assertContains(response, "60.0000")
+        foreign_party = Party.objects.create(company=Company.objects.create(code="POST-B", name="Other", country="IT", base_currency="EUR", timezone="Europe/Rome"), code="C-FOREIGN", name="Foreign Party", kind=Party.Kind.CUSTOMER)
+        foreign_response = self.client.get(f"/companies/{self.company.pk}/sales/parties/{foreign_party.pk}/statement/")
+        self.assertEqual(foreign_response.status_code, 404)
