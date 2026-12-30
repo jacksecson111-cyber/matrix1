@@ -511,3 +511,56 @@ def invoice_export_single_excel(request, company_id, invoice_id):
     )
     response["Content-Disposition"] = f'attachment; filename="FINORA-invoice-{invoice.pk}.xlsx"'
     return response
+
+
+@login_required
+def sales_reports(request, company_id):
+    company, _can_edit = _scope(request, company_id)
+    try:
+        start_raw = request.GET.get("from", "").strip()
+        end_raw = request.GET.get("to", "").strip()
+        start_date = date.fromisoformat(start_raw) if start_raw else None
+        end_date = date.fromisoformat(end_raw) if end_raw else None
+        if start_date and end_date and end_date < start_date:
+            raise ValueError("تاريخ النهاية يجب ألا يسبق تاريخ البداية.")
+    except ValueError as exc:
+        messages.error(request, str(exc) or "صيغة التاريخ غير صحيحة.")
+        return redirect("sales:sales_reports", company_id=company.pk)
+
+    kind = request.GET.get("kind", "")
+    invoices = Invoice.objects.filter(company=company).select_related("party", "currency").prefetch_related("payments")
+    if kind in (Invoice.Kind.SALES, Invoice.Kind.PURCHASE):
+        invoices = invoices.filter(kind=kind)
+    if start_date:
+        invoices = invoices.filter(issue_date__gte=start_date)
+    if end_date:
+        invoices = invoices.filter(issue_date__lte=end_date)
+    invoices = invoices.order_by("-issue_date", "-pk")
+
+    payments = Payment.objects.filter(invoice__company=company).select_related("invoice__party", "invoice__currency")
+    if start_date:
+        payments = payments.filter(payment_date__gte=start_date)
+    if end_date:
+        payments = payments.filter(payment_date__lte=end_date)
+    payments = payments.order_by("-payment_date", "-pk")
+
+    by_currency = {}
+    for invoice in invoices:
+        code = invoice.currency.code
+        row = by_currency.setdefault(code, {
+            "currency": code, "sales": Decimal("0"), "purchases": Decimal("0"),
+            "paid": Decimal("0"), "outstanding": Decimal("0"), "count": 0,
+        })
+        row["count"] += 1
+        if invoice.kind == Invoice.Kind.SALES:
+            row["sales"] += invoice.grand_total
+        else:
+            row["purchases"] += invoice.grand_total
+        row["paid"] += invoice.paid_total
+        row["outstanding"] += invoice.balance_due
+
+    return render(request, "sales/reports.html", {
+        "company": company, "invoices": invoices, "payments": payments,
+        "summary": sorted(by_currency.values(), key=lambda row: row["currency"]),
+        "kind": kind, "from_date": start_raw, "to_date": end_raw,
+    })
