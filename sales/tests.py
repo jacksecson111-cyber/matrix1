@@ -11,9 +11,10 @@ class InvoiceIsolationTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(code="IV-A", name="A", country="BE", base_currency="EUR", timezone="Europe/Brussels")
         self.other = Company.objects.create(code="IV-B", name="B", country="SY", base_currency="SYP", timezone="Asia/Damascus")
-        self.eur = Currency.objects.get(code="EUR")
-        self.usd = Currency.objects.get(code="USD")
+        self.eur = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        self.usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
         CompanyCurrency.objects.create(company=self.company, currency=self.eur, is_enabled=True, is_default=True)
+        CompanyCurrency.objects.create(company=self.other, currency=self.usd, is_enabled=True, is_default=True)
         self.party = Party.objects.create(company=self.company, code="C1", name="Customer", kind=Party.Kind.CUSTOMER)
         self.supplier = Party.objects.create(company=self.company, code="S1", name="Supplier", kind=Party.Kind.SUPPLIER)
 
