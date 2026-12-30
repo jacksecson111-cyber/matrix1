@@ -165,9 +165,9 @@ def inventory_export(request, company_id, file_type):
         sheet = workbook.active
         sheet.title = "أرصدة المخزون"
         sheet.sheet_view.rightToLeft = True
-        sheet.append(["المستودع", "رمز الصنف", "الصنف", "الوحدة", "الكمية"])
+        sheet.append(["المستودع", "رمز الصنف", "الصنف", "الوحدة", "الكمية", "متوسط التكلفة بالعملة الأساسية", "قيمة المخزون بالعملة الأساسية"])
         for row in balances:
-            sheet.append([row.warehouse.name, row.item.code, row.item.name, row.item.unit_name, row.quantity])
+            sheet.append([row.warehouse.name, row.item.code, row.item.name, row.item.unit_name, row.quantity, row.average_unit_cost, row.inventory_value])
         output = __import__("io").BytesIO()
         workbook.save(output)
         response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -178,12 +178,12 @@ def inventory_export(request, company_id, file_type):
         document = Document()
         document.add_heading("FINORA — أرصدة المخزون", 0)
         document.add_paragraph(f"الشركة: {company.name}")
-        table = document.add_table(rows=1, cols=5)
-        for cell, label in zip(table.rows[0].cells, ["المستودع", "رمز الصنف", "الصنف", "الوحدة", "الكمية"]):
+        table = document.add_table(rows=1, cols=7)
+        for cell, label in zip(table.rows[0].cells, ["المستودع", "رمز الصنف", "الصنف", "الوحدة", "الكمية", "متوسط التكلفة", "قيمة المخزون"]):
             cell.text = label
         for row in balances:
             cells = table.add_row().cells
-            for cell, value in zip(cells, [row.warehouse.name, row.item.code, row.item.name, row.item.unit_name, str(row.quantity)]):
+            for cell, value in zip(cells, [row.warehouse.name, row.item.code, row.item.name, row.item.unit_name, str(row.quantity), str(row.average_unit_cost), str(row.inventory_value)]):
                 cell.text = value
         output = __import__("io").BytesIO()
         document.save(output)
