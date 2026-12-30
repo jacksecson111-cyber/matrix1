@@ -62,8 +62,10 @@ class InvoiceIsolationTests(TestCase):
         invoice.save()
         Payment.objects.create(invoice=invoice, payment_date=date(2026,1,2), amount=Decimal("40"))
         invoice.refresh_from_db()
-        self.assertEqual(invoice.paid_total, Decimal("40"))
-        self.assertEqual(invoice.balance_due, Decimal("59.0000"))
+        # A recorded payment reserves invoice capacity, but it does not
+        # reduce the accounting balance until its journal entry is posted.
+        self.assertEqual(invoice.paid_total, Decimal("0"))
+        self.assertEqual(invoice.balance_due, Decimal("99.0000"))
         with self.assertRaises(ValidationError):
             Payment.objects.create(invoice=invoice, payment_date=date(2026,1,3), amount=Decimal("60"))
 
