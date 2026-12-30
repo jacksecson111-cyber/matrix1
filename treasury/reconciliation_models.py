@@ -43,6 +43,15 @@ class BankStatement(models.Model):
             errors["currency"] = "عملة الكشف يجب أن تطابق عملة حساب الخزينة."
         if self.period_start and self.period_end and self.period_end < self.period_start:
             errors["period_end"] = "نهاية فترة الكشف تسبق بدايتها."
+        if self.company_id and self.treasury_account_id and self.period_start and self.period_end:
+            overlapping = type(self).objects.filter(
+                company_id=self.company_id,
+                treasury_account_id=self.treasury_account_id,
+                period_start__lte=self.period_end,
+                period_end__gte=self.period_start,
+            ).exclude(pk=self.pk).exists()
+            if overlapping:
+                errors["period_start"] = "توجد فترة كشف أخرى متداخلة لهذا الحساب؛ امنع المطابقة المزدوجة."
         if errors:
             raise ValidationError(errors)
 
@@ -107,10 +116,11 @@ class BankStatementLine(models.Model):
         if self.matched_transfer_id:
             transfer = self.matched_transfer
             duplicate_match = BankStatementLine.objects.filter(
-                statement_id=self.statement_id, matched_transfer_id=self.matched_transfer_id,
+                statement__treasury_account_id=self.statement.treasury_account_id,
+                matched_transfer_id=self.matched_transfer_id,
             ).exclude(pk=self.pk).exists()
             if duplicate_match:
-                errors["matched_transfer"] = "لا يمكن مطابقة التحويل نفسه أكثر من مرة في كشف الحساب ذاته."
+                errors["matched_transfer"] = "لا يمكن مطابقة التحويل نفسه أكثر من مرة لحساب الخزينة ذاته."
             if transfer.company_id != self.statement.company_id:
                 errors["matched_transfer"] = "التحويل لا يتبع الشركة نفسها."
             expected = transfer.amount if transfer.destination_account_id == self.statement.treasury_account_id else -transfer.amount
