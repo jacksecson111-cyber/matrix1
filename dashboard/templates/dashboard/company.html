@@ -3,5 +3,5 @@
 <div class="grid">
 <a class="card" href="{% url 'dashboard:accounts' company.id %}"><h2>دليل الحسابات</h2><strong>{{ account_count }}</strong><p class="muted">الحسابات والتصنيفات المحاسبية</p></a>
 <a class="card" href="{% url 'dashboard:journals' company.id %}"><h2>القيود اليومية</h2><strong>{{ journal_count }}</strong><p class="muted">المسودات والقيود المرحلة</p></a>
-<a class="card" href="{% url 'dashboard:parties' company.id %}"><h2>العملاء والموردون</h2><strong>{{ party_count }}</strong><p class="muted">الأطراف التجارية</p></a></div>
+<a class="card" href="{% url 'dashboard:parties' company.id %}"><h2>العملاء والموردون</h2><strong>{{ party_count }}</strong><p class="muted">الأطراف التجارية</p></a><a class="card" href="{% url 'dashboard:company_currencies' company.id %}"><h2>العملات وأسعار الصرف</h2><strong>{{ company.base_currency }}</strong><p class="muted">العملات المفعّلة وأسعار الصرف الخاصة بالشركة</p></a></div>
 <section class="card"><h2>سجل التدقيق الأخير</h2>{% if recent_audit %}<table><tr><th>التاريخ</th><th>المستخدم</th><th>العملية</th><th>العنصر</th></tr>{% for a in recent_audit %}<tr><td>{{ a.created_at }}</td><td>{{ a.user.username }}</td><td>{{ a.get_action_display }}</td><td>{{ a.object_label }}</td></tr>{% endfor %}</table>{% else %}<p class="empty">لا توجد عمليات بعد.</p>{% endif %}</section>{% endblock %}
