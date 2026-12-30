@@ -197,7 +197,7 @@ class InvoiceJournalPostingTests(TestCase):
         _inventory, _cogs, item, warehouse = self._stock_setup()
         usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
         CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True, is_default=False)
-        ExchangeRate.objects.create(company=self.company, from_currency=self.usd, to_currency=self.eur, rate=Decimal("0.8000000000"), effective_date=date(2026, 1, 1))
+        ExchangeRate.objects.create(company=self.company, from_currency=usd, to_currency=self.eur, rate=Decimal("0.8000000000"), effective_date=date(2026, 1, 1))
         supplier = Party.objects.create(company=self.company, code="SUP-FX", name="FX supplier", kind=Party.Kind.SUPPLIER)
         invoice = Invoice.objects.create(company=self.company, party=supplier, currency=self.usd, kind=Invoice.Kind.PURCHASE, issue_date=date(2026, 1, 5), exchange_rate=Decimal("0.9000000000"))
         InvoiceLine.objects.create(invoice=invoice, description="FX stock", item=item, warehouse=warehouse, quantity=1, unit_price=Decimal("100"))
