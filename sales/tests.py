@@ -72,7 +72,7 @@ class InvoiceIsolationTests(TestCase):
         first = InvoiceLine.objects.create(invoice=invoice, description="First", quantity=1, unit_price=Decimal("30"), tax_rate=10)
         InvoiceLine.objects.create(invoice=invoice, description="Second", quantity=2, unit_price=Decimal("20"), discount_amount=Decimal("5"))
         invoice.refresh_from_db()
-        self.assertEqual(invoice.grand_total, Decimal("69.0000"))
+        self.assertEqual(invoice.grand_total, Decimal("68.0000"))
         first.delete()
         invoice.refresh_from_db()
         self.assertEqual(invoice.subtotal, Decimal("40.0000"))
