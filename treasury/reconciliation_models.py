@@ -102,7 +102,7 @@ class BankStatementLine(models.Model):
             if movement.company_id != self.statement.company_id or movement.treasury_account_id != self.statement.treasury_account_id:
                 errors["matched_transaction"] = "الحركة لا تتبع حساب الخزينة المحدد."
             expected = movement.amount if movement.direction == CashTransaction.Direction.RECEIPT else -movement.amount
-            if movement.status != CashTransaction.Status.POSTED or self.amount != expected:
+            if movement.status != CashTransaction.Status.POSTED or self.amount != expected or not self.statement.period_start <= movement.transaction_date <= self.statement.period_end or movement.treasury_account.currency_id != self.statement.currency_id:
                 errors["matched_transaction"] = "يجب أن تطابق الحركة المرحلة مبلغ واتجاه سطر الكشف."
         if self.matched_transfer_id:
             transfer = self.matched_transfer
@@ -111,7 +111,7 @@ class BankStatementLine(models.Model):
             expected = transfer.amount if transfer.destination_account_id == self.statement.treasury_account_id else -transfer.amount
             if self.statement.treasury_account_id not in (transfer.source_account_id, transfer.destination_account_id):
                 errors["matched_transfer"] = "التحويل لا يتضمن حساب الخزينة المحدد."
-            elif transfer.status != TreasuryTransfer.Status.POSTED or self.amount != expected:
+            elif transfer.status != TreasuryTransfer.Status.POSTED or self.amount != expected or not self.statement.period_start <= transfer.transfer_date <= self.statement.period_end or transfer.source_account.currency_id != self.statement.currency_id:
                 errors["matched_transfer"] = "يجب أن يطابق التحويل المرحّل مبلغ واتجاه سطر الكشف."
         if self.statement_id and self.statement.status != BankStatement.Status.DRAFT:
             errors["statement"] = "لا يمكن تعديل سطور كشف تمت مطابقته."
