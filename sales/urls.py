@@ -4,8 +4,13 @@ from . import views
 app_name = "sales"
 urlpatterns = [
     path("", views.invoice_list, name="invoice_list"),
+    path("export/excel/", views.invoice_export_excel, name="invoice_export_excel"),
+    path("export/word/", views.invoice_export_word, name="invoice_export_word"),
+    path("notes/", views.draft_notes, name="draft_notes"),
+    path("notes/<int:note_id>/", views.draft_note_detail, name="draft_note_detail"),
     path("new/", views.invoice_create, name="invoice_create"),
     path("accounting-settings/", views.invoice_accounting_settings, name="invoice_accounting_settings"),
     path("<int:invoice_id>/print/", views.invoice_print, name="invoice_print"),
+    path("<int:invoice_id>/word/", views.invoice_export_single_word, name="invoice_export_single_word"),
     path("<int:invoice_id>/", views.invoice_detail, name="invoice_detail"),
 ]
