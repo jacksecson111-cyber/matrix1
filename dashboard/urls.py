@@ -8,6 +8,7 @@ urlpatterns = [
     path("companies/create/", views.company_create, name="company_create"),
     path("companies/<int:company_id>/", views.company_overview, name="company_overview"),
     path("companies/<int:company_id>/accounts/", views.accounts, name="accounts"),
+    path("companies/<int:company_id>/currencies/", views.company_currencies, name="company_currencies"),
     path("companies/<int:company_id>/parties/", views.parties, name="parties"),
     path("companies/<int:company_id>/journals/", views.journals, name="journals"),
     path("companies/<int:company_id>/journals/<int:entry_id>/", views.journal_detail, name="journal_detail"),
