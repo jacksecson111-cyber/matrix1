@@ -436,13 +436,13 @@ class ReceivablesPayablesAgingTests(TestCase):
         url = f"/companies/{self.company.pk}/sales/reports/aging/"
         response = self.client.get(url, {"as_of": "2026-03-17"})
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "100.0000")
+        self.assertContains(response, "100,0000")
         self.assertContains(response, "45")
         post_payment_to_journal(payment.pk, self.user)
         response = self.client.get(url, {"as_of": "2026-03-17"})
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "60.0000")
-        self.assertNotContains(response, "100.0000")
+        self.assertContains(response, "60,0000")
+        self.assertNotContains(response, "100,0000")
 
     def test_aging_exports_excel_and_word_and_rejects_bad_date(self):
         CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.OWNER)
