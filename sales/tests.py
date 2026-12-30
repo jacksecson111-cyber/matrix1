@@ -398,3 +398,60 @@ class InvoicePrintAccessTests(TestCase):
         self.assertContains(response, "EUR")
         self.assertNotContains(response, str(later_invoice.number))
 
+
+
+class ReceivablesPayablesAgingTests(TestCase):
+    def setUp(self):
+        self.company = Company.objects.create(code="AGE-A", name="Aging Co", country="BE", base_currency="EUR", timezone="Europe/Brussels")
+        self.currency = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        CompanyCurrency.objects.create(company=self.company, currency=self.currency, is_enabled=True, is_default=True)
+        self.customer = Party.objects.create(company=self.company, code="AGE-C1", name="Aging Customer", kind=Party.Kind.CUSTOMER)
+        self.user = get_user_model().objects.create_user(username="aging-owner", password="test-password")
+        self.ar = Account.objects.create(company=self.company, code="1100", name="Receivables", account_type="asset")
+        self.ap = Account.objects.create(company=self.company, code="2100", name="Payables", account_type="liability")
+        self.revenue = Account.objects.create(company=self.company, code="4100", name="Sales", account_type="revenue")
+        self.expense = Account.objects.create(company=self.company, code="5100", name="Purchases", account_type="expense")
+        InvoiceAccountingProfile.objects.create(
+            company=self.company, receivable_account=self.ar, payable_account=self.ap,
+            sales_revenue_account=self.revenue, purchase_expense_account=self.expense,
+        )
+        year = FiscalYear.objects.create(company=self.company, code="2026", name="2026", start_date=date(2026,1,1), end_date=date(2026,12,31))
+        AccountingPeriod.objects.create(fiscal_year=year, period_number=1, name="January", start_date=date(2026,1,1), end_date=date(2026,1,31))
+        self.viewer = get_user_model().objects.create_user(username="aging-viewer", password="test-password")
+        CompanyMembership.objects.create(company=self.company, user=self.viewer, role=CompanyMembership.VIEWER)
+
+    def test_aging_uses_only_posted_invoices_and_posted_payments(self):
+        invoice = Invoice.objects.create(
+            company=self.company, party=self.customer, currency=self.currency,
+            kind=Invoice.Kind.SALES, number=12, issue_date=date(2026,1,5), due_date=date(2026,1,31),
+        )
+        InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=100)
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        post_invoice_to_journal(invoice.pk, self.user)
+        payment = Payment.objects.create(invoice=invoice, payment_date=date(2026,1,8), amount=40)
+        self.client.force_login(self.viewer)
+        url = f"/companies/{self.company.pk}/sales/reports/aging/"
+        response = self.client.get(url, {"as_of": "2026-03-17"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "100.0000")
+        self.assertContains(response, "days_31_60")
+        post_payment_to_journal(payment.pk, self.user)
+        response = self.client.get(url, {"as_of": "2026-03-17"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "60.0000")
+        self.assertNotContains(response, "100.0000")
+
+    def test_aging_exports_excel_and_word_and_rejects_bad_date(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.OWNER)
+        self.client.force_login(self.user)
+        base = f"/companies/{self.company.pk}/sales/reports/aging/export/"
+        excel = self.client.get(base + "excel/", {"as_of": "2026-03-17"})
+        word = self.client.get(base + "word/", {"as_of": "2026-03-17"})
+        bad = self.client.get(base + "excel/", {"as_of": "not-a-date"})
+        self.assertEqual(excel.status_code, 200)
+        self.assertEqual(word.status_code, 200)
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("spreadsheetml", excel["Content-Type"])
+        self.assertIn("wordprocessingml", word["Content-Type"])
