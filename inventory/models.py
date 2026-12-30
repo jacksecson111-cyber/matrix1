@@ -80,12 +80,15 @@ class StockBalance(models.Model):
     warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="balances")
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="balances")
     quantity = models.DecimalField(max_digits=20, decimal_places=4, default=Decimal("0"))
+    average_unit_cost = models.DecimalField(max_digits=24, decimal_places=6, default=Decimal("0"))
+    inventory_value = models.DecimalField(max_digits=24, decimal_places=4, default=Decimal("0"))
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["warehouse", "item"], name="inventory_unique_warehouse_item_balance"),
             models.CheckConstraint(condition=Q(quantity__gte=0), name="inventory_stock_balance_nonnegative"),
+            models.CheckConstraint(condition=Q(average_unit_cost__gte=0) & Q(inventory_value__gte=0), name="inventory_stock_balance_values_nonnegative"),
         ]
 
     def clean(self):
@@ -119,6 +122,9 @@ class StockMovement(models.Model):
     direction = models.CharField(max_length=12, choices=Direction.choices)
     quantity = models.DecimalField(max_digits=20, decimal_places=4)
     unit_cost = models.DecimalField(max_digits=20, decimal_places=4, default=Decimal("0"))
+    valuation_exchange_rate = models.DecimalField(max_digits=24, decimal_places=10, default=Decimal("1"))
+    valuation_unit_cost = models.DecimalField(max_digits=24, decimal_places=6, default=Decimal("0"))
+    valuation_total = models.DecimalField(max_digits=24, decimal_places=4, default=Decimal("0"))
     currency = models.ForeignKey(Currency, on_delete=models.PROTECT, related_name="stock_movements")
     reference = models.CharField(max_length=100, blank=True)
     description = models.CharField(max_length=255, blank=True)
@@ -133,6 +139,7 @@ class StockMovement(models.Model):
         constraints = [
             models.CheckConstraint(condition=Q(quantity__gt=0), name="inventory_movement_quantity_positive"),
             models.CheckConstraint(condition=Q(unit_cost__gte=0), name="inventory_movement_cost_nonnegative"),
+            models.CheckConstraint(condition=Q(valuation_exchange_rate__gt=0) & Q(valuation_unit_cost__gte=0) & Q(valuation_total__gte=0), name="inventory_movement_valuation_nonnegative"),
         ]
 
     def clean(self):
