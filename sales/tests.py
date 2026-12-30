@@ -10,6 +10,7 @@ from core.models import Company, CompanyMembership
 from parties.models import Party
 from currencies.models import Currency, CompanyCurrency
 from .models import Invoice, InvoiceLine, Payment, InvoiceAccountingProfile, DraftNote
+from treasury.models import TreasuryAccount, CashTransaction
 from io import BytesIO
 from openpyxl import load_workbook
 from docx import Document
@@ -172,6 +173,57 @@ class InvoiceJournalPostingTests(TestCase):
         receivable_line = next(line for line in lines if line.account_id == self.ar.pk)
         self.assertEqual(receivable_line.party_id, self.party.pk)
         self.assertEqual(post_payment_to_journal(payment.pk, self.user).pk, entry.pk)
+
+    def test_payment_uses_selected_treasury_account_and_creates_one_linked_movement(self):
+        treasury_gl = Account.objects.create(company=self.company, code="1001", name="Bank EUR", account_type="asset")
+        treasury_account = TreasuryAccount.objects.create(
+            company=self.company, name="Main Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=treasury_gl, currency=self.eur,
+        )
+        invoice = Invoice.objects.create(
+            company=self.company, party=self.party, currency=self.eur,
+            kind=Invoice.Kind.SALES, number=12, issue_date=date(2026,1,5),
+        )
+        InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=Decimal("100"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        post_invoice_to_journal(invoice.pk, self.user)
+        payment = Payment.objects.create(
+            invoice=invoice, treasury_account=treasury_account,
+            payment_date=date(2026,1,8), amount=Decimal("40"),
+        )
+        entry = post_payment_to_journal(payment.pk, self.user)
+        movement = CashTransaction.objects.get(journal_entry=entry)
+        self.assertEqual(movement.treasury_account_id, treasury_account.pk)
+        self.assertEqual(movement.counterpart_account_id, self.ar.pk)
+        self.assertEqual(movement.party_id, self.party.pk)
+        self.assertEqual(movement.direction, CashTransaction.Direction.RECEIPT)
+        self.assertEqual(movement.status, CashTransaction.Status.POSTED)
+        self.assertEqual(movement.amount, Decimal("40"))
+        self.assertEqual(post_payment_to_journal(payment.pk, self.user).pk, entry.pk)
+        self.assertEqual(CashTransaction.objects.filter(journal_entry=entry).count(), 1)
+
+    def test_payment_rejects_treasury_account_from_another_company(self):
+        foreign_gl = Account.objects.create(company=Company.objects.create(
+            code="POST-F", name="Foreign", country="IT", base_currency="EUR",
+            timezone="Europe/Rome"
+        ), code="1001", name="Foreign Bank", account_type="asset")
+        foreign_company = foreign_gl.company
+        foreign_currency = Currency.objects.create(code="GBP", name_ar="جنيه", name_en="Pound")
+        foreign_account = TreasuryAccount.objects.create(
+            company=foreign_company, name="Foreign Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=foreign_gl, currency=foreign_currency,
+        )
+        invoice = Invoice.objects.create(
+            company=self.company, party=self.party, currency=self.eur,
+            kind=Invoice.Kind.SALES, issue_date=date(2026,1,5),
+        )
+        with self.assertRaises(ValidationError):
+            Payment.objects.create(
+                invoice=invoice, treasury_account=foreign_account,
+                payment_date=date(2026,1,8), amount=Decimal("10"),
+            )
 
     def test_payment_cannot_post_before_invoice_journal(self):
         invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, issue_date=date(2026,1,5))
