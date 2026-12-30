@@ -102,6 +102,7 @@ def invoice_detail(request, company_id, invoice_id):
                 if not editable:
                     return HttpResponseForbidden("لا يمكن اعتماد هذه الفاتورة.")
                 with transaction.atomic():
+                    Company.objects.select_for_update().get(pk=company.pk)
                     locked = Invoice.objects.select_for_update().get(pk=invoice.pk, company=company)
                     if locked.status != Invoice.Status.DRAFT or not locked.lines.exists():
                         raise ValidationError("لا يمكن اعتماد فاتورة فارغة أو غير مسودة.")
@@ -113,14 +114,16 @@ def invoice_detail(request, company_id, invoice_id):
             elif action == "payment":
                 if not can_edit or invoice.status != Invoice.Status.ISSUED:
                     return HttpResponseForbidden("لا تملك صلاحية تسجيل الدفعة.")
-                payment = Payment(
-                    invoice=invoice, payment_date=request.POST.get("payment_date", ""),
-                    amount=Decimal(request.POST.get("amount", "")),
-                    reference=request.POST.get("reference", "").strip(),
-                    notes=request.POST.get("payment_notes", "").strip(),
-                )
-                payment.full_clean()
-                payment.save()
+                with transaction.atomic():
+                    locked_invoice = Invoice.objects.select_for_update().get(pk=invoice.pk, company=company)
+                    payment = Payment(
+                        invoice=locked_invoice, payment_date=request.POST.get("payment_date", ""),
+                        amount=Decimal(request.POST.get("amount", "")),
+                        reference=request.POST.get("reference", "").strip(),
+                        notes=request.POST.get("payment_notes", "").strip(),
+                    )
+                    payment.full_clean()
+                    payment.save()
                 messages.success(request, "تم تسجيل الدفعة.")
             else:
                 raise ValidationError("طلب غير معروف.")
