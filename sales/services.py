@@ -106,37 +106,37 @@ def post_invoice_to_journal(invoice_id, user):
             stock_movements.append(movement)
 
     if invoice.kind == Invoice.Kind.SALES:
-        add_journal_line(entry.pk, profile.receivable_account_id,
+        add_invoice_line(entry.pk, profile.receivable_account_id,
                          debit=total_amount, currency_id=invoice.currency_id,
                          description="ذمم العميل", party_id=invoice.party_id)
         if net_amount:
-            add_journal_line(entry.pk, profile.sales_revenue_account_id,
+            add_invoice_line(entry.pk, profile.sales_revenue_account_id,
                              credit=net_amount, currency_id=invoice.currency_id,
                              description="إيراد المبيعات بعد الخصم")
         if tax_amount:
             if not profile.output_tax_account_id:
                 raise ValidationError("حدد حساب ضريبة المخرجات قبل ترحيل فاتورة خاضعة للضريبة.")
-            add_journal_line(entry.pk, profile.output_tax_account_id,
+            add_invoice_line(entry.pk, profile.output_tax_account_id,
                              credit=tax_amount, currency_id=invoice.currency_id,
                              description="ضريبة المبيعات المستحقة")
     elif invoice.kind == Invoice.Kind.PURCHASE:
         stock_net = sum((line.quantity * line.unit_price - line.discount_amount for line in stock_lines), Decimal("0"))
         service_net = net_amount - stock_net
         if stock_net and profile.inventory_account_id:
-            add_journal_line(entry.pk, profile.inventory_account_id,
+            add_invoice_line(entry.pk, profile.inventory_account_id,
                              debit=stock_net, currency_id=invoice.currency_id,
                              description="إضافة قيمة الأصناف إلى المخزون")
         if service_net:
-            add_journal_line(entry.pk, profile.purchase_expense_account_id,
+            add_invoice_line(entry.pk, profile.purchase_expense_account_id,
                              debit=service_net, currency_id=invoice.currency_id,
                              description="مشتريات الخدمات والمصروفات")
         if tax_amount:
             if not profile.input_tax_account_id:
                 raise ValidationError("حدد حساب ضريبة المدخلات قبل ترحيل فاتورة مشتريات خاضعة للضريبة.")
-            add_journal_line(entry.pk, profile.input_tax_account_id,
+            add_invoice_line(entry.pk, profile.input_tax_account_id,
                              debit=tax_amount, currency_id=invoice.currency_id,
                              description="ضريبة مشتريات قابلة للاسترداد")
-        add_journal_line(entry.pk, profile.payable_account_id,
+        add_invoice_line(entry.pk, profile.payable_account_id,
                          credit=total_amount, currency_id=invoice.currency_id,
                          description="ذمم المورد", party_id=invoice.party_id)
     else:
@@ -148,10 +148,10 @@ def post_invoice_to_journal(invoice_id, user):
             movement.refresh_from_db()
             stock_cost_total += movement.valuation_total
         if stock_cost_total:
-            add_journal_line(entry.pk, profile.cost_of_goods_sold_account_id,
+            add_invoice_line(entry.pk, profile.cost_of_goods_sold_account_id,
                              debit=stock_cost_total, currency_id=None,
                              description="تكلفة البضاعة المباعة")
-            add_journal_line(entry.pk, profile.inventory_account_id,
+            add_invoice_line(entry.pk, profile.inventory_account_id,
                              credit=stock_cost_total, currency_id=None,
                              description="تخفيض قيمة المخزون")
     elif invoice.kind == Invoice.Kind.PURCHASE:
