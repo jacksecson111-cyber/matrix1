@@ -1,0 +1,8 @@
+{% extends "dashboard/base.html" %}
+{% block title %}الفواتير · {{ company.name }} · FINORA{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>المبيعات والمشتريات</h1><p class="muted">{{ company.name }} · إدارة الفواتير والدفعات</p></div>{% if can_edit %}<a class="btn" href="{% url 'sales:invoice_create' company.id %}">＋ فاتورة جديدة</a>{% endif %}</div>
+<div class="actions"><a class="btn secondary" href="?">الكل</a><a class="btn secondary" href="?kind=sales">المبيعات</a><a class="btn secondary" href="?kind=purchase">المشتريات</a></div>
+{% if invoices %}<div class="card" style="padding:0;overflow:auto"><table><thead><tr><th>رقم الفاتورة</th><th>النوع</th><th>الطرف</th><th>التاريخ</th><th>الإجمالي</th><th>المدفوع</th><th>المتبقي</th><th>الحالة</th></tr></thead><tbody>{% for invoice in invoices %}<tr><td><a href="{% url 'sales:invoice_detail' company.id invoice.id %}">{% if invoice.number %}{{ invoice.number }}{% else %}مسودة #{{ invoice.id }}{% endif %}</a></td><td>{{ invoice.get_kind_display }}</td><td>{{ invoice.party.name }}</td><td>{{ invoice.issue_date }}</td><td>{{ invoice.grand_total }} {{ invoice.currency.code }}</td><td>{{ invoice.paid_total }}</td><td>{{ invoice.balance_due }}</td><td>{{ invoice.get_status_display }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<div class="empty"><h2>لا توجد فواتير بعد</h2><p>أنشئ أول فاتورة مبيعات أو مشتريات لهذه الشركة.</p></div>{% endif %}
+<div class="actions"><a class="btn secondary" href="{% url 'dashboard:company_overview' company.id %}">العودة إلى الشركة</a></div>
+{% endblock %}
