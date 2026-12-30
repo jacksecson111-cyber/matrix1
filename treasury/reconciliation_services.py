@@ -77,10 +77,11 @@ def reconciliation_differences(statement):
     unmatched_transfers = posted_transfers.exclude(
         statement_matches__statement__treasury_account=account,
     )
-    statement_total = statement.lines.aggregate(total=Sum("amount"))["total"] or Decimal("0")
+    statement_total = statement.lines.exclude(status=BankStatementLine.Status.IGNORED).aggregate(total=Sum("amount"))["total"] or Decimal("0")
     calculated_closing = statement.opening_balance + statement_total
     return {
         "unmatched_statement_lines": statement.lines.filter(status=BankStatementLine.Status.UNMATCHED).count(),
+        "ignored_statement_lines": statement.lines.filter(status=BankStatementLine.Status.IGNORED).count(),
         "unmatched_cash_transactions": unmatched_cash.count(),
         "unmatched_transfers": unmatched_transfers.count(),
         "calculated_closing_balance": calculated_closing,
