@@ -88,8 +88,13 @@ class ExchangeRate(models.Model):
             raise ValidationError({"to_currency": "العملة الهدف غير مفعلة لهذه الشركة."})
 
     def save(self, *args, **kwargs):
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("سجل سعر الصرف تاريخي وثابت؛ أضف سجلاً جديداً بتاريخ سريان جديد بدلاً من تعديله.")
         self.full_clean()
         return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("لا يمكن حذف سجل سعر صرف تاريخي. أضف تصحيحاً بسجل جديد بدلاً من الحذف.")
 
     def __str__(self):
         return f"{self.company} | {self.from_currency.code} → {self.to_currency.code}: {self.rate}"
