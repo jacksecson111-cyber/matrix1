@@ -1,0 +1,144 @@
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.db.models import Q
+
+from core.models import Company
+from currencies.models import Currency
+from .models import TreasuryAccount, CashTransaction, TreasuryTransfer
+
+
+class BankStatement(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "مسودة"
+        RECONCILED = "reconciled", "مطابقة مكتملة"
+
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="bank_statements")
+    treasury_account = models.ForeignKey(TreasuryAccount, on_delete=models.PROTECT, related_name="statements")
+    currency = models.ForeignKey(Currency, on_delete=models.PROTECT, related_name="bank_statements")
+    reference = models.CharField(max_length=100)
+    period_start = models.DateField()
+    period_end = models.DateField()
+    opening_balance = models.DecimalField(max_digits=24, decimal_places=4, default=0)
+    closing_balance = models.DecimalField(max_digits=24, decimal_places=4)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_bank_statements")
+    reconciled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="reconciled_bank_statements")
+    created_at = models.DateTimeField(auto_now_add=True)
+    reconciled_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-period_end", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["company", "treasury_account", "reference"], name="unique_statement_reference_per_treasury"),
+            models.CheckConstraint(condition=Q(period_end__gte=models.F("period_start")), name="bank_statement_valid_period"),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.treasury_account_id and self.company_id and self.treasury_account.company_id != self.company_id:
+            errors["treasury_account"] = "حساب الكشف يجب أن يتبع الشركة نفسها."
+        if self.treasury_account_id and self.currency_id and self.treasury_account.currency_id != self.currency_id:
+            errors["currency"] = "عملة الكشف يجب أن تطابق عملة حساب الخزينة."
+        if self.period_start and self.period_end and self.period_end < self.period_start:
+            errors["period_end"] = "نهاية فترة الكشف تسبق بدايتها."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.pk and type(self).objects.filter(pk=self.pk, status=self.Status.RECONCILED).exists():
+            raise ValidationError("كشف المطابقة المكتمل غير قابل للتعديل.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if self.status == self.Status.RECONCILED:
+            raise ValidationError("لا يمكن حذف كشف مطابقة مكتمل.")
+        return super().delete(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.reference} — {self.treasury_account.name}"
+
+
+class BankStatementLine(models.Model):
+    class Status(models.TextChoices):
+        UNMATCHED = "unmatched", "غير مطابق"
+        MATCHED = "matched", "مطابق"
+        IGNORED = "ignored", "مستبعد بمبرر"
+
+    statement = models.ForeignKey(BankStatement, on_delete=models.PROTECT, related_name="lines")
+    line_date = models.DateField()
+    value_date = models.DateField(null=True, blank=True)
+    external_reference = models.CharField(max_length=100, blank=True)
+    description = models.CharField(max_length=255, blank=True)
+    # Positive = money in; negative = money out, in the statement currency.
+    amount = models.DecimalField(max_digits=24, decimal_places=4)
+    running_balance = models.DecimalField(max_digits=24, decimal_places=4, null=True, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.UNMATCHED)
+    matched_transaction = models.OneToOneField(CashTransaction, on_delete=models.PROTECT, null=True, blank=True, related_name="statement_match")
+    matched_transfer = models.OneToOneField(TreasuryTransfer, on_delete=models.PROTECT, null=True, blank=True, related_name="statement_match")
+    ignore_reason = models.CharField(max_length=255, blank=True)
+    matched_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="matched_statement_lines")
+    matched_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["line_date", "id"]
+        constraints = [
+            models.CheckConstraint(condition=~Q(amount=0), name="bank_statement_line_amount_nonzero"),
+            models.CheckConstraint(
+                condition=(
+                    Q(status="unmatched", matched_transaction__isnull=True, matched_transfer__isnull=True, ignore_reason="")
+                    | Q(status="matched", matched_transaction__isnull=False, matched_transfer__isnull=True)
+                    | Q(status="matched", matched_transaction__isnull=True, matched_transfer__isnull=False)
+                    | Q(status="ignored", matched_transaction__isnull=True, matched_transfer__isnull=True)
+                ),
+                name="bank_statement_line_match_state_valid",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.statement_id and self.line_date:
+            if not self.statement.period_start <= self.line_date <= self.statement.period_end:
+                errors["line_date"] = "تاريخ الحركة خارج فترة الكشف."
+        if self.matched_transaction_id and self.matched_transfer_id:
+            errors["matched_transfer"] = "لا يمكن ربط سطر الكشف بحركة وتحويل معاً."
+        if self.matched_transaction_id:
+            movement = self.matched_transaction
+            if movement.company_id != self.statement.company_id or movement.treasury_account_id != self.statement.treasury_account_id:
+                errors["matched_transaction"] = "الحركة لا تتبع حساب الخزينة المحدد."
+            expected = movement.amount if movement.direction == CashTransaction.Direction.RECEIPT else -movement.amount
+            if movement.status != CashTransaction.Status.POSTED or self.amount != expected:
+                errors["matched_transaction"] = "يجب أن تطابق الحركة المرحلة مبلغ واتجاه سطر الكشف."
+        if self.matched_transfer_id:
+            transfer = self.matched_transfer
+            if transfer.company_id != self.statement.company_id:
+                errors["matched_transfer"] = "التحويل لا يتبع الشركة نفسها."
+            expected = transfer.amount if transfer.destination_account_id == self.statement.treasury_account_id else -transfer.amount
+            if self.statement.treasury_account_id not in (transfer.source_account_id, transfer.destination_account_id):
+                errors["matched_transfer"] = "التحويل لا يتضمن حساب الخزينة المحدد."
+            elif transfer.status != TreasuryTransfer.Status.POSTED or self.amount != expected:
+                errors["matched_transfer"] = "يجب أن يطابق التحويل المرحّل مبلغ واتجاه سطر الكشف."
+        if self.statement_id and self.statement.status != BankStatement.Status.DRAFT:
+            errors["statement"] = "لا يمكن تعديل سطور كشف تمت مطابقته."
+        if self.status == self.Status.IGNORED and not self.ignore_reason.strip():
+            errors["ignore_reason"] = "اذكر سبب استبعاد سطر الكشف."
+        if self.status == self.Status.MATCHED and not (self.matched_transaction_id or self.matched_transfer_id):
+            errors["status"] = "حدد الحركة أو التحويل المطابق."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            previous = type(self).objects.select_related("statement").filter(pk=self.pk).first()
+            if previous and previous.statement.status == BankStatement.Status.RECONCILED:
+                raise ValidationError("سطور كشف المطابقة المكتمل غير قابلة للتعديل.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        if self.statement.status == BankStatement.Status.RECONCILED:
+            raise ValidationError("لا يمكن حذف سطر من كشف مطابقة مكتمل.")
+        return super().delete(*args, **kwargs)
