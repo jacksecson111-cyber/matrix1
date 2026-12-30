@@ -148,3 +148,15 @@ class InventoryWorkflowTests(TestCase):
         movement.refresh_from_db()
         self.assertEqual(movement.status, StockMovement.Status.DRAFT)
         self.assertFalse(StockBalance.objects.filter(company=self.company).exists())
+
+    def test_final_issue_clears_quantity_and_value_without_manual_cost(self):
+        receipt = self.make_movement(direction=StockMovement.Direction.IN, quantity="3", cost="0.3333")
+        post_stock_movement(movement_id=receipt.pk, user=self.owner)
+        issue = self.make_movement(direction=StockMovement.Direction.OUT, quantity="3", cost="0")
+        post_stock_movement(movement_id=issue.pk, user=self.owner)
+        balance = StockBalance.objects.get(company=self.company, warehouse=self.warehouse, item=self.item)
+        self.assertEqual(balance.quantity, Decimal("0"))
+        self.assertEqual(balance.inventory_value, Decimal("0"))
+        self.assertEqual(balance.average_unit_cost, Decimal("0"))
+        issue.refresh_from_db()
+        self.assertEqual(issue.valuation_total, Decimal("1.00"))
