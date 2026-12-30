@@ -126,3 +126,46 @@ class TreasuryWorkflowTests(TestCase):
         response = self.client.get(reverse("treasury:home", args=[self.company.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["accounts"][0].base_balance, Decimal("125.0000"))
+
+
+    def test_internal_transfer_posts_balanced_entry_and_updates_both_balances(self):
+        bank_gl = Account.objects.create(company=self.company, code="1010", name="Bank", account_type="asset")
+        bank = TreasuryAccount.objects.create(
+            company=self.company, name="Main Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=bank_gl, currency=self.eur, bank_name="Test Bank",
+        )
+        from treasury.models import TreasuryTransfer
+        from treasury.services import post_treasury_transfer
+        transfer = TreasuryTransfer.objects.create(
+            company=self.company, source_account=self.treasury, destination_account=bank,
+            transfer_date=date(2026, 1, 16), amount=Decimal("40.0000"),
+            description="Cash to bank", created_by=self.owner,
+        )
+        entry = post_treasury_transfer(transfer.pk, self.owner)
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.status, TreasuryTransfer.Status.POSTED)
+        self.assertEqual(entry.status, JournalEntry.Status.POSTED)
+        self.assertEqual(entry.lines.count(), 2)
+        self.assertEqual(entry.lines.get(account=bank_gl).base_debit, Decimal("40.0000"))
+        self.assertEqual(entry.lines.get(account=self.cash_gl).base_credit, Decimal("40.0000"))
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("treasury:home", args=[self.company.pk]))
+        balances = {row.name: row.base_balance for row in response.context["accounts"]}
+        self.assertEqual(balances["Main Cash"], Decimal("-40.0000"))
+        self.assertEqual(balances["Main Bank"], Decimal("40.0000"))
+
+    def test_internal_transfer_rejects_different_currencies(self):
+        from treasury.models import TreasuryTransfer
+        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+        CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
+        usd_gl = Account.objects.create(company=self.company, code="1020", name="USD Bank", account_type="asset")
+        usd_account = TreasuryAccount.objects.create(
+            company=self.company, name="USD Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=usd_gl, currency=usd, bank_name="USD Bank",
+        )
+        with self.assertRaises(ValidationError):
+            TreasuryTransfer.objects.create(
+                company=self.company, source_account=self.treasury, destination_account=usd_account,
+                transfer_date=date(2026, 1, 16), amount=Decimal("10"),
+                description="Invalid cross-currency transfer", created_by=self.owner,
+            )
