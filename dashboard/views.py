@@ -9,7 +9,7 @@ from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 from core.models import Company, CompanyMembership
-from currencies.models import Currency, CompanyCurrency
+from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry
 from accounting.services import add_journal_line, post_journal_entry
 from parties.models import Party
@@ -115,10 +115,11 @@ def company_currencies(request, company_id):
                     company=company, currency=currency,
                     defaults={"is_enabled": True, "is_default": False},
                 )
-                if not created and not setting.is_enabled:
+                was_enabled = setting.is_enabled
+                if not created and not was_enabled:
                     setting.is_enabled = True
                     setting.save(update_fields=["is_enabled"])
-                if created or not setting.is_enabled:
+                if created or not was_enabled:
                     AuditLog.objects.create(
                         company=company, user=request.user, action=AuditLog.Action.CREATE,
                         entity_type="CompanyCurrency", object_id=str(setting.pk),
