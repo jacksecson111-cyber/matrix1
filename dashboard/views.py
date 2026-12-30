@@ -572,3 +572,139 @@ def general_ledger_export(request, company_id, file_type):
         response["Content-Disposition"] = f'attachment; filename="FINORA-ledger-{account.pk}.docx"'
         return response
     return HttpResponse("نوع التصدير غير مدعوم.", status=400)
+
+
+def _income_statement_data(company, start_date, end_date):
+    grouped = JournalLine.objects.filter(
+        entry__company=company,
+        entry__status=JournalEntry.Status.POSTED,
+        entry__entry_date__gte=start_date,
+        entry__entry_date__lte=end_date,
+        account__account_type__in=["revenue", "expense"],
+        account__is_group=False,
+    ).values("account_id", "account__code", "account__name", "account__account_type").annotate(
+        debit=Sum("base_debit"), credit=Sum("base_credit")
+    ).order_by("account__code")
+    revenues, expenses = [], []
+    total_revenue = Decimal("0")
+    total_expenses = Decimal("0")
+    for item in grouped:
+        debit = item["debit"] or Decimal("0")
+        credit = item["credit"] or Decimal("0")
+        if item["account__account_type"] == "revenue":
+            amount = credit - debit
+            revenues.append({"code": item["account__code"], "name": item["account__name"], "amount": amount})
+            total_revenue += amount
+        else:
+            amount = debit - credit
+            expenses.append({"code": item["account__code"], "name": item["account__name"], "amount": amount})
+            total_expenses += amount
+    return revenues, expenses, total_revenue, total_expenses, total_revenue - total_expenses
+
+
+@login_required
+def income_statement(request, company_id):
+    company, membership = _company_access(request, company_id)
+    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_date = parse_date(end_raw)
+    start_raw = request.GET.get("from", "").strip()
+    if not end_date:
+        return HttpResponse("تاريخ النهاية غير صالح.", status=400)
+    if start_raw:
+        start_date = parse_date(start_raw)
+        if not start_date:
+            return HttpResponse("تاريخ البداية غير صالح.", status=400)
+    else:
+        fiscal_year = FiscalYear.objects.filter(
+            company=company, start_date__lte=end_date, end_date__gte=end_date
+        ).first()
+        start_date = fiscal_year.start_date if fiscal_year else date(end_date.year, 1, 1)
+        start_raw = start_date.isoformat()
+    if start_date > end_date:
+        return HttpResponse("تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.", status=400)
+    revenues, expenses, total_revenue, total_expenses, net_profit = _income_statement_data(company, start_date, end_date)
+    return render(request, "dashboard/income_statement.html", {
+        "company": company, "revenues": revenues, "expenses": expenses,
+        "total_revenue": total_revenue, "total_expenses": total_expenses,
+        "net_profit": net_profit, "from_date": start_raw, "to_date": end_raw,
+    })
+
+
+@login_required
+def income_statement_export(request, company_id, file_type):
+    company, membership = _company_access(request, company_id)
+    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_date = parse_date(end_raw)
+    start_raw = request.GET.get("from", "").strip()
+    if not end_date:
+        return HttpResponse("تاريخ النهاية غير صالح.", status=400)
+    if start_raw:
+        start_date = parse_date(start_raw)
+        if not start_date:
+            return HttpResponse("تاريخ البداية غير صالح.", status=400)
+    else:
+        fiscal_year = FiscalYear.objects.filter(company=company, start_date__lte=end_date, end_date__gte=end_date).first()
+        start_date = fiscal_year.start_date if fiscal_year else date(end_date.year, 1, 1)
+        start_raw = start_date.isoformat()
+    if start_date > end_date:
+        return HttpResponse("نطاق التاريخ غير صالح.", status=400)
+    revenues, expenses, total_revenue, total_expenses, net_profit = _income_statement_data(company, start_date, end_date)
+    if file_type == "excel":
+        from openpyxl import Workbook
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "الأرباح والخسائر"
+        sheet.sheet_view.rightToLeft = True
+        sheet.append(["FINORA — قائمة الأرباح والخسائر"])
+        sheet.append(["الشركة", company.name])
+        sheet.append(["الفترة", start_raw, end_raw])
+        sheet.append(["الإيرادات"])
+        sheet.append(["رمز الحساب", "اسم الحساب", "المبلغ"])
+        for row in revenues:
+            sheet.append([row["code"], row["name"], row["amount"]])
+        sheet.append(["", "إجمالي الإيرادات", total_revenue])
+        sheet.append([])
+        sheet.append(["المصروفات"])
+        sheet.append(["رمز الحساب", "اسم الحساب", "المبلغ"])
+        for row in expenses:
+            sheet.append([row["code"], row["name"], row["amount"]])
+        sheet.append(["", "إجمالي المصروفات", total_expenses])
+        sheet.append(["", "صافي الربح / (الخسارة)", net_profit])
+        for col, width in {"A":18,"B":36,"C":22}.items():
+            sheet.column_dimensions[col].width = width
+        output = BytesIO()
+        workbook.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-income-statement-{company.pk}.xlsx"'
+        return response
+    if file_type == "word":
+        from docx import Document
+        document = Document()
+        document.add_heading("FINORA — قائمة الأرباح والخسائر", 0)
+        document.add_paragraph(f"الشركة: {company.name}")
+        document.add_paragraph(f"الفترة: {start_raw} — {end_raw}")
+        document.add_heading("الإيرادات", level=1)
+        table = document.add_table(rows=1, cols=3)
+        for cell, label in zip(table.rows[0].cells, ["رمز الحساب", "الحساب", "المبلغ"]):
+            cell.text = label
+        for row in revenues:
+            cells = table.add_row().cells
+            for cell, value in zip(cells, [row["code"], row["name"], str(row["amount"])]):
+                cell.text = value
+        document.add_paragraph(f"إجمالي الإيرادات: {total_revenue} {company.base_currency}")
+        document.add_heading("المصروفات", level=1)
+        table = document.add_table(rows=1, cols=3)
+        for cell, label in zip(table.rows[0].cells, ["رمز الحساب", "الحساب", "المبلغ"]):
+            cell.text = label
+        for row in expenses:
+            cells = table.add_row().cells
+            for cell, value in zip(cells, [row["code"], row["name"], str(row["amount"])]):
+                cell.text = value
+        document.add_paragraph(f"إجمالي المصروفات: {total_expenses} {company.base_currency}")
+        document.add_heading(f"صافي الربح / (الخسارة): {net_profit} {company.base_currency}", level=1)
+        output = BytesIO()
+        document.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-income-statement-{company.pk}.docx"'
+        return response
+    return HttpResponse("نوع التصدير غير مدعوم.", status=400)
