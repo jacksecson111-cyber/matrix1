@@ -3,27 +3,37 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
-from .models import Item, StockBalance, StockMovement
+from .models import Item, StockBalance, StockMovement, Warehouse
 
 
 @transaction.atomic
 def post_stock_movement(*, movement_id, user):
     movement = StockMovement.objects.select_for_update().select_related(
-        "company", "warehouse", "item"
+        "company"
     ).get(pk=movement_id)
     if movement.status == StockMovement.Status.POSTED:
         return movement
     if movement.status != StockMovement.Status.DRAFT:
         raise ValidationError("حالة حركة المخزون غير صالحة.")
-    if not movement.warehouse.is_active or not movement.item.is_active:
+
+    # Lock the parent rows before creating a possibly-missing balance row.
+    # This serializes first receipts/issues for the same warehouse/item pair
+    # and avoids a race around StockBalance.get_or_create().
+    warehouse = Warehouse.objects.select_for_update().get(
+        pk=movement.warehouse_id, company_id=movement.company_id
+    )
+    item = Item.objects.select_for_update().get(
+        pk=movement.item_id, company_id=movement.company_id
+    )
+    if not warehouse.is_active or not item.is_active:
         raise ValidationError("المستودع أو الصنف غير نشط.")
-    if not movement.item.track_stock or movement.item.kind != Item.Kind.PRODUCT:
+    if not item.track_stock or item.kind != Item.Kind.PRODUCT:
         raise ValidationError("هذا الصنف لا يتتبع المخزون.")
 
     balance, _ = StockBalance.objects.select_for_update().get_or_create(
         company=movement.company,
-        warehouse=movement.warehouse,
-        item=movement.item,
+        warehouse=warehouse,
+        item=item,
     )
     quantity = movement.quantity
     if movement.direction == StockMovement.Direction.OUT:
