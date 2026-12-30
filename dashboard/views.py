@@ -99,6 +99,73 @@ def company_create(request):
     return render(request, "dashboard/company_create.html", {"currencies": currencies})
 
 
+
+@login_required
+def company_currencies(request, company_id):
+    company, membership = _company_access(request, company_id)
+    can_edit = _can_edit(request, membership)
+    if request.method == "POST":
+        if not can_edit:
+            return HttpResponseForbidden("لا تملك صلاحية إدارة العملات.")
+        action = request.POST.get("action")
+        try:
+            if action == "enable_currency":
+                currency = get_object_or_404(Currency, pk=request.POST.get("currency"), is_active=True)
+                setting, created = CompanyCurrency.objects.get_or_create(
+                    company=company, currency=currency,
+                    defaults={"is_enabled": True, "is_default": False},
+                )
+                if not created and not setting.is_enabled:
+                    setting.is_enabled = True
+                    setting.save(update_fields=["is_enabled"])
+                if created or not setting.is_enabled:
+                    AuditLog.objects.create(
+                        company=company, user=request.user, action=AuditLog.Action.CREATE,
+                        entity_type="CompanyCurrency", object_id=str(setting.pk),
+                        object_label=f"تفعيل العملة {currency.code}",
+                        changes={"currency": currency.code, "is_enabled": True},
+                        reason="تفعيل عملة للشركة",
+                    )
+                messages.success(request, "تم تفعيل العملة للشركة.")
+            elif action == "add_rate":
+                source = get_object_or_404(Currency, pk=request.POST.get("from_currency"), is_active=True)
+                target = get_object_or_404(Currency, pk=request.POST.get("to_currency"), is_active=True)
+                rate_date = parse_date(request.POST.get("effective_date", ""))
+                if not rate_date:
+                    raise ValidationError("أدخل تاريخاً صحيحاً لسعر الصرف.")
+                rate = ExchangeRate(
+                    company=company, from_currency=source, to_currency=target,
+                    rate=request.POST.get("rate", ""), effective_date=rate_date,
+                    source="manual",
+                )
+                rate.full_clean()
+                rate.save()
+                AuditLog.objects.create(
+                    company=company, user=request.user, action=AuditLog.Action.CREATE,
+                    entity_type="ExchangeRate", object_id=str(rate.pk),
+                    object_label=f"{source.code} إلى {target.code}",
+                    changes={"rate": str(rate.rate), "effective_date": rate.effective_date.isoformat()},
+                    reason="إضافة سعر صرف يدوي",
+                )
+                messages.success(request, "تمت إضافة سعر الصرف. تبقى الأسعار السابقة كما هي.")
+            else:
+                raise ValidationError("طلب غير معروف.")
+        except (ValidationError, ValueError, IntegrityError) as exc:
+            messages.error(request, str(exc))
+        return redirect("dashboard:company_currencies", company_id=company.pk)
+
+    enabled = CompanyCurrency.objects.filter(company=company).select_related("currency").order_by("currency__code")
+    available = Currency.objects.filter(is_active=True).exclude(
+        company_settings__company=company
+    ).order_by("code")
+    rates = ExchangeRate.objects.filter(company=company).select_related(
+        "from_currency", "to_currency"
+    ).order_by("-effective_date", "-id")
+    return render(request, "dashboard/company_currencies.html", {
+        "company": company, "can_edit": can_edit, "enabled_currencies": enabled,
+        "available_currencies": available, "rates": rates,
+    })
+
 @login_required
 def company_overview(request, company_id):
     company, membership = _company_access(request, company_id)
