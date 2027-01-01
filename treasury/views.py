@@ -56,20 +56,21 @@ def treasury_fx_settings(request, company_id):
                 "fx_gain_account": profile.fx_gain_account_id if profile else None,
                 "fx_loss_account": profile.fx_loss_account_id if profile else None,
             }
-            if profile is None:
-                profile = TreasuryAccountingProfile(company=company, fx_gain_account=gain, fx_loss_account=loss)
-            else:
-                profile.fx_gain_account = gain
-                profile.fx_loss_account = loss
-            profile.save()
-            AuditLog.objects.create(
-                company=company, user=request.user,
-                action=AuditLog.Action.UPDATE if before["fx_gain_account"] else AuditLog.Action.CREATE,
-                entity_type="TreasuryAccountingProfile", object_id=str(profile.pk),
-                object_label=f"إعدادات فروق الصرف — {company.name}",
-                changes={"before": before, "after": {"fx_gain_account": gain.pk, "fx_loss_account": loss.pk}},
-                reason=reason,
-            )
+            with transaction.atomic():
+                if profile is None:
+                    profile = TreasuryAccountingProfile(company=company, fx_gain_account=gain, fx_loss_account=loss)
+                else:
+                    profile.fx_gain_account = gain
+                    profile.fx_loss_account = loss
+                profile.save()
+                AuditLog.objects.create(
+                    company=company, user=request.user,
+                    action=AuditLog.Action.UPDATE if before["fx_gain_account"] else AuditLog.Action.CREATE,
+                    entity_type="TreasuryAccountingProfile", object_id=str(profile.pk),
+                    object_label=f"إعدادات فروق الصرف — {company.name}",
+                    changes={"before": before, "after": {"fx_gain_account": gain.pk, "fx_loss_account": loss.pk}},
+                    reason=reason,
+                )
             messages.success(request, "تم حفظ حسابات فروق صرف الخزينة وتسجيل التعديل في سجل التدقيق.")
             return redirect("treasury:home", company_id=company.pk)
         except (ValidationError, IntegrityError) as exc:
