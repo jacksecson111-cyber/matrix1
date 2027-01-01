@@ -9,6 +9,7 @@
 <div><label>حساب أرباح فروق الصرف</label><select name="fx_gain_account" required><option value="">اختر حساب الإيرادات</option>{% for account in gain_accounts %}<option value="{{ account.id }}" {% if profile and profile.fx_gain_account_id == account.id %}selected{% endif %}>{{ account.code }} — {{ account.name }}</option>{% endfor %}</select></div>
 <div><label>حساب خسائر فروق الصرف</label><select name="fx_loss_account" required><option value="">اختر حساب المصروفات</option>{% for account in loss_accounts %}<option value="{{ account.id }}" {% if profile and profile.fx_loss_account_id == account.id %}selected{% endif %}>{{ account.code }} — {{ account.name }}</option>{% endfor %}</select></div>
 </div>
+<div><label>سبب التعديل</label><textarea name="reason" maxlength="1000" required placeholder="اكتب سبب تغيير حسابات فروق الصرف"></textarea></div>
 <div class="actions"><button type="submit">حفظ الإعدادات</button><a class="btn secondary" href="{% url 'treasury:home' company.id %}">إلغاء</a></div>
 </form>
 </div>
