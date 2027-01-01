@@ -193,8 +193,21 @@ class TreasuryTransfer(models.Model):
         if self.source_account_id and self.destination_account_id:
             if self.source_account_id == self.destination_account_id:
                 errors["destination_account"] = "يجب أن يختلف حساب الوجهة عن حساب المصدر."
-            if not self.source_account.is_active or not self.destination_account.is_active:
-                errors["source_account"] = "يجب أن يكون حسابا التحويل نشطين."
+            for field, account in (
+                ("source_account", self.source_account),
+                ("destination_account", self.destination_account),
+            ):
+                if not account.is_active:
+                    errors[field] = "يجب أن يكون حسابا التحويل نشطين."
+                if not account.currency.is_active:
+                    errors[field] = "عملة حساب التحويل غير نشطة."
+                elif self.company_id and account.currency.code != self.company.base_currency and not CompanyCurrency.objects.filter(
+                    company_id=self.company_id, currency_id=account.currency_id, is_enabled=True
+                ).exists():
+                    errors[field] = "عملة حساب التحويل غير مفعلة لهذه الشركة."
+                gl = account.gl_account
+                if gl.company_id != self.company_id or gl.account_type != "asset" or gl.is_group or not gl.is_active or not gl.allow_entries:
+                    errors[field] = "الحساب المحاسبي المرتبط بالخزينة غير صالح أو غير نشط."
         if errors:
             raise ValidationError(errors)
 
