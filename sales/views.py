@@ -12,7 +12,7 @@ from currencies.models import CompanyCurrency, Currency, ExchangeRate
 from parties.models import Party
 from accounting.models import Account, JournalEntry
 from audit.models import AuditLog
-from .models import InvoiceAccountingProfile, DraftNote
+from .models import InvoiceAccountingProfile, DraftNote, TaxCode
 from .models import Invoice, InvoiceLine, Payment
 from .services import post_invoice_to_journal, post_payment_to_journal
 from treasury.models import TreasuryAccount
@@ -112,6 +112,7 @@ def invoice_detail(request, company_id, invoice_id):
     editable = can_edit and invoice.status == Invoice.Status.DRAFT
     stock_items = Item.objects.filter(company=company, kind=Item.Kind.PRODUCT, track_stock=True, is_active=True).order_by("code")
     active_warehouses = Warehouse.objects.filter(company=company, is_active=True).order_by("code")
+
     if request.method == "POST":
         action = request.POST.get("action")
         try:
@@ -124,11 +125,14 @@ def invoice_detail(request, company_id, invoice_id):
                     quantity=Decimal(request.POST.get("quantity", "")),
                     unit_price=Decimal(request.POST.get("unit_price", "")),
                     discount_amount=Decimal(request.POST.get("discount_amount") or "0"),
+                    tax_code=TaxCode.objects.filter(pk=request.POST.get("tax_code"), company=company, country_code=company.country, is_active=True).first() if request.POST.get("tax_code") else None,
                     tax_rate=Decimal(request.POST.get("tax_rate") or "0"),
                     tax_recoverable=(request.POST.get("tax_recoverable") == "on") if invoice.kind == Invoice.Kind.PURCHASE else True,
                     item=stock_items.filter(pk=request.POST.get("item")).first() if request.POST.get("item") else None,
                     warehouse=active_warehouses.filter(pk=request.POST.get("warehouse")).first() if request.POST.get("warehouse") else None,
                 )
+                if request.POST.get("tax_code") and line.tax_code is None:
+                    raise ValidationError("رمز الضريبة غير صالح لهذه الشركة أو البلد.")
                 if request.POST.get("item") and line.item is None:
                     raise ValidationError("الصنف المخزني غير صالح لهذه الشركة.")
                 if request.POST.get("warehouse") and line.warehouse is None:
@@ -195,6 +199,7 @@ def invoice_detail(request, company_id, invoice_id):
         "today": date.today().isoformat(),
         "stock_items": stock_items,
         "warehouses": active_warehouses,
+        "tax_codes": TaxCode.objects.filter(company=company, country_code=company.country, is_active=True, effective_from__lte=invoice.issue_date).filter(__import__("django.db.models", fromlist=["Q"]).Q(effective_to__isnull=True) | __import__("django.db.models", fromlist=["Q"]).Q(effective_to__gte=invoice.issue_date)).order_by("code"),
         "treasury_accounts": TreasuryAccount.objects.filter(
             company=company, currency=invoice.currency, is_active=True
         ).select_related("currency").order_by("kind", "name"),
