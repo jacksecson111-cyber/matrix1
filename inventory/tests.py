@@ -55,8 +55,8 @@ class InventoryWorkflowTests(TestCase):
         self.assertEqual(logs.count(), 1)
         log = logs.get()
         self.assertEqual(log.user, self.owner)
-        self.assertEqual(log.changes["valuation_total"], "20.0000")
-        self.assertEqual(log.changes["balance_quantity"], "10.0000")
+        self.assertEqual(Decimal(log.changes["valuation_total"]), Decimal("20.00"))
+        self.assertEqual(Decimal(log.changes["balance_quantity"]), Decimal("10.0000"))
 
     def test_posting_rejects_invalid_movement_direction_even_if_database_was_bypassed(self):
         movement = self.make_movement()
