@@ -521,7 +521,7 @@ def invoice_export_single_word(request, company_id, invoice_id):
 @login_required
 def draft_notes(request, company_id):
     company, can_edit = _scope(request, company_id)
-    if not can_edit:
+    if request.method == "POST" and not can_edit:
         return HttpResponseForbidden("صلاحية العرض فقط.")
     if request.method == "POST":
         title = request.POST.get("title", "").strip()
@@ -548,9 +548,9 @@ def draft_notes(request, company_id):
 @login_required
 def draft_note_detail(request, company_id, note_id):
     company, can_edit = _scope(request, company_id)
-    if not can_edit:
-        return HttpResponseForbidden("صلاحية العرض فقط.")
     note = get_object_or_404(DraftNote.objects.select_related("author"), pk=note_id, company=company)
+    if request.method == "POST" and not can_edit:
+        return HttpResponseForbidden("صلاحية العرض فقط.")
     if request.method == "POST":
         try:
             with transaction.atomic():
@@ -593,6 +593,7 @@ def draft_note_detail(request, company_id, note_id):
         return redirect("sales:draft_note_detail", company_id=company.pk, note_id=note.pk)
     return render(request, "sales/draft_note_detail.html", {
         "company": company, "note": note, "is_draft": note.status == DraftNote.Status.DRAFT,
+        "can_edit": can_edit,
     })
 
 

@@ -709,15 +709,45 @@ class InvoicePrintAccessTests(TestCase):
         with self.assertRaises(ValidationError):
             draft_with_timestamp.save()
 
-    def test_viewer_cannot_create_or_open_draft_notes(self):
+    def test_viewer_can_read_draft_notes_but_cannot_create_edit_or_finalize(self):
         CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        note = DraftNote.objects.create(
+            company=self.company, author=self.user, title="ملاحظة للقراءة",
+            content="محتوى محفوظ كمسودة",
+        )
         self.client.force_login(self.user)
-        response = self.client.post(
+
+        list_response = self.client.get(f"/companies/{self.company.pk}/sales/notes/")
+        self.assertEqual(list_response.status_code, 200)
+        self.assertContains(list_response, "ملاحظة للقراءة")
+        self.assertNotContains(list_response, "إنشاء مسودة جديدة")
+
+        detail_response = self.client.get(f"/companies/{self.company.pk}/sales/notes/{note.pk}/")
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertContains(detail_response, "محتوى محفوظ كمسودة")
+        self.assertNotContains(detail_response, "اعتماد الملاحظة نهائياً")
+
+        create_response = self.client.post(
             f"/companies/{self.company.pk}/sales/notes/",
             {"title": "غير مسموح", "content": "محتوى"},
         )
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(DraftNote.objects.filter(company=self.company).count(), 0)
+        self.assertEqual(create_response.status_code, 403)
+        edit_response = self.client.post(
+            f"/companies/{self.company.pk}/sales/notes/{note.pk}/",
+            {"action": "save", "title": "تغيير غير مسموح", "content": "تغيير"},
+        )
+        self.assertEqual(edit_response.status_code, 403)
+        finalize_response = self.client.post(
+            f"/companies/{self.company.pk}/sales/notes/{note.pk}/",
+            {"action": "finalize"},
+        )
+        self.assertEqual(finalize_response.status_code, 403)
+
+        note.refresh_from_db()
+        self.assertEqual(note.status, DraftNote.Status.DRAFT)
+        self.assertEqual(note.title, "ملاحظة للقراءة")
+        self.assertEqual(note.content, "محتوى محفوظ كمسودة")
+        self.assertEqual(DraftNote.objects.filter(company=self.company).count(), 1)
 
 
     def test_individual_invoice_exports_excel_with_lines_and_payment_sheet(self):

@@ -1,7 +1,7 @@
 {% extends "dashboard/base.html" %}
 {% block title %}{{ note.title }} · ملاحظات FINORA{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>{{ note.title }}</h1><p class="muted">{{ company.name }} · أنشأها {{ note.author.username }} · {{ note.created_at|date:"Y-m-d H:i" }}</p></div><span class="pill">{% if is_draft %}مسودة قابلة للتعديل{% else %}نهائية — للقراءة فقط{% endif %}</span></div>
+<div class="page-head"><div><h1>{{ note.title }}</h1><p class="muted">{{ company.name }} · أنشأها {{ note.author.username }} · {{ note.created_at|date:"Y-m-d H:i" }}</p></div><span class="pill">{% if is_draft and can_edit %}مسودة قابلة للتعديل{% else %}نهائية — للقراءة فقط{% endif %}</span></div>
 <div class="card">
 {% if is_draft %}
 <form method="post">{% csrf_token %}
