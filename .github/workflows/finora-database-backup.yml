@@ -1,0 +1,71 @@
+name: FINORA Database Backup
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: finora-database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Validate backup secrets
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL}" ]; then
+            echo "::error::Add the SUPABASE_DB_URL repository secret before running backups."
+            exit 1
+          fi
+          if [ -z "${BACKUP_ENCRYPTION_PASSPHRASE}" ]; then
+            echo "::error::Add the BACKUP_ENCRYPTION_PASSPHRASE repository secret before running backups."
+            exit 1
+          fi
+
+      - name: Create PostgreSQL 17 logical dump
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -e SUPABASE_DB_URL \
+            -v "${GITHUB_WORKSPACE}:/backup" \
+            postgres:17-alpine \
+            sh -ec 'pg_dump "$SUPABASE_DB_URL" --format=custom --no-owner --no-acl --file=/backup/finora.dump'
+          test -s finora.dump
+
+      - name: Encrypt and verify backup archive
+        env:
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 600000 \
+            -pass env:BACKUP_ENCRYPTION_PASSPHRASE \
+            -in finora.dump -out finora.dump.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
+            -pass env:BACKUP_ENCRYPTION_PASSPHRASE \
+            -in finora.dump.enc -out finora-verify.dump
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/backup" \
+            postgres:17-alpine \
+            pg_restore --list /backup/finora-verify.dump >/dev/null
+          rm -f finora.dump finora-verify.dump
+          test -s finora.dump.enc
+
+      - name: Store encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: finora-db-backup-${{ github.run_id }}
+          path: finora.dump.enc
+          if-no-files-found: error
+          retention-days: 30
