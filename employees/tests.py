@@ -1,0 +1,128 @@
+from datetime import date, time
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+from django.urls import reverse
+
+from audit.models import AuditLog
+from core.models import Company, CompanyMembership, Branch
+from employees.models import Employee, AttendanceRecord
+from employees.services import confirm_attendance
+
+
+class EmployeeAttendanceTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user(username="hr_owner", password="Strong-test-pass-928!")
+        self.viewer = User.objects.create_user(username="hr_viewer", password="Strong-test-pass-928!")
+        self.outsider = User.objects.create_user(username="hr_outsider", password="Strong-test-pass-928!")
+        self.company = Company.objects.create(code="HR-01", name="HR Company", country="FR", base_currency="EUR", timezone="Europe/Paris")
+        self.other_company = Company.objects.create(code="HR-02", name="Other HR Company", country="BE", base_currency="EUR", timezone="Europe/Brussels")
+        CompanyMembership.objects.create(company=self.company, user=self.owner, role=CompanyMembership.OWNER)
+        CompanyMembership.objects.create(company=self.company, user=self.viewer, role=CompanyMembership.VIEWER)
+        self.branch = Branch.objects.create(company=self.company, code="PAR", name="Paris")
+        self.employee = Employee.objects.create(
+            company=self.company, branch=self.branch, employee_number="EMP-001",
+            full_name="Test Employee", job_title="Accountant", hire_date=date(2026, 1, 1),
+        )
+
+    def make_attendance(self, **kwargs):
+        values = {
+            "company": self.company, "employee": self.employee,
+            "work_date": date(2026, 12, 30),
+            "attendance_status": AttendanceRecord.AttendanceStatus.PRESENT,
+            "clock_in": time(9, 0), "clock_out": time(17, 0),
+            "created_by": self.owner,
+        }
+        values.update(kwargs)
+        return AttendanceRecord.objects.create(**values)
+
+    def test_employee_number_is_unique_per_company_not_globally(self):
+        Employee.objects.create(
+            company=self.other_company, employee_number="EMP-001",
+            full_name="Other Company Employee", hire_date=date(2026, 1, 1),
+        )
+        with self.assertRaises(ValidationError):
+            Employee.objects.create(
+                company=self.company, employee_number="EMP-001",
+                full_name="Duplicate", hire_date=date(2026, 2, 1),
+            )
+
+    def test_employee_branch_must_belong_to_same_company(self):
+        foreign_branch = Branch.objects.create(company=self.other_company, code="BR1", name="Foreign")
+        with self.assertRaises(ValidationError):
+            Employee.objects.create(
+                company=self.company, branch=foreign_branch,
+                employee_number="EMP-002", full_name="Wrong Branch",
+                hire_date=date(2026, 1, 1),
+            )
+
+    def test_termination_date_cannot_precede_hire_date(self):
+        with self.assertRaises(ValidationError):
+            Employee.objects.create(
+                company=self.company, employee_number="EMP-003",
+                full_name="Invalid Dates", hire_date=date(2026, 2, 1),
+                termination_date=date(2026, 1, 31), status=Employee.Status.INACTIVE,
+            )
+
+    def test_attendance_is_company_scoped_and_one_record_per_day(self):
+        with self.assertRaises(ValidationError):
+            self.make_attendance(company=self.other_company)
+        self.make_attendance()
+        with self.assertRaises(ValidationError):
+            self.make_attendance()
+
+    def test_attendance_rejects_clock_out_before_clock_in(self):
+        with self.assertRaises(ValidationError):
+            self.make_attendance(clock_in=time(17, 0), clock_out=time(9, 0))
+
+    def test_confirm_attendance_audits_once_and_freezes_record(self):
+        record = self.make_attendance()
+        confirmed = confirm_attendance(record_id=record.pk, company=self.company, user=self.owner)
+        self.assertEqual(confirmed.record_status, AttendanceRecord.RecordStatus.CONFIRMED)
+        confirm_attendance(record_id=record.pk, company=self.company, user=self.owner)
+        self.assertEqual(AuditLog.objects.filter(
+            company=self.company, entity_type="AttendanceRecord",
+            object_id=str(record.pk), action=AuditLog.Action.POST,
+        ).count(), 1)
+        record.refresh_from_db()
+        record.notes = "attempted edit"
+        with self.assertRaises(ValidationError):
+            record.save()
+        with self.assertRaises(ValidationError):
+            record.delete()
+
+    def test_outsider_cannot_open_company_employee_workspace(self):
+        self.client.force_login(self.outsider)
+        response = self.client.get(reverse("employees:home", args=[self.company.pk]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_viewer_can_view_but_cannot_create_employee_or_attendance(self):
+        self.client.force_login(self.viewer)
+        response = self.client.get(reverse("employees:home", args=[self.company.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(reverse("employees:employee_create", args=[self.company.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse("employees:attendance_create", args=[self.company.pk])).status_code, 403)
+
+    def test_owner_can_create_employee_and_export_company_scoped_files(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse("employees:employee_create", args=[self.company.pk]), {
+            "employee_number": "EMP-002", "full_name": "Second Employee",
+            "hire_date": "2026-03-01", "status": "active",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(Employee.objects.filter(company=self.company, employee_number="EMP-002").exists())
+        excel = self.client.get(reverse("employees:export", args=[self.company.pk, "excel"]))
+        word = self.client.get(reverse("employees:export", args=[self.company.pk, "word"]))
+        self.assertEqual(excel.status_code, 200)
+        self.assertTrue(excel["Content-Type"].startswith("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        self.assertEqual(word.status_code, 200)
+        self.assertTrue(word["Content-Type"].startswith("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+
+    def test_viewer_cannot_confirm_attendance(self):
+        record = self.make_attendance()
+        self.client.force_login(self.viewer)
+        response = self.client.post(reverse("employees:attendance_confirm", args=[self.company.pk, record.pk]))
+        self.assertEqual(response.status_code, 403)
+        record.refresh_from_db()
+        self.assertEqual(record.record_status, AttendanceRecord.RecordStatus.DRAFT)
