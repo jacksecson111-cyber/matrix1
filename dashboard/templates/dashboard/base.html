@@ -56,6 +56,7 @@ table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;ove
 <a class="side-link {% if '/reports/balance-sheet/' in request.path %}active{% endif %}" href="{% url 'dashboard:balance_sheet' company.id %}"><span class="side-icon">▦</span>الميزانية العمومية</a>
 <a class="side-link {% if '/treasury/' in request.path %}active{% endif %}" href="{% url 'treasury:home' company.id %}"><span class="side-icon">▣</span>الصناديق والبنوك</a>
 <a class="side-link {% if '/inventory/' in request.path %}active{% endif %}" href="{% url 'inventory:home' company.id %}"><span class="side-icon">▣</span>إدارة المخزون</a>
+<a class="side-link {% if '/employees/' in request.path %}active{% endif %}" href="{% url 'employees:home' company.id %}"><span class="side-icon">♙</span>الموظفون والحضور</a>
 <a class="side-link {% if '/sales/' in request.path %}active{% endif %}" href="{% url 'sales:invoice_list' company.id %}"><span class="side-icon">▧</span>المبيعات والمشتريات</a>
 <a class="side-link {% if 'tax-codes/' in request.path %}active{% endif %}" href="{% url 'sales:tax_code_list' company.id %}"><span class="side-icon">٪</span>رموز الضرائب</a>
 <a class="side-link {% if 'accounting-settings/' in request.path %}active{% endif %}" href="{% url 'sales:invoice_accounting_settings' company.id %}"><span class="side-icon">⚙</span>ربط حسابات الفواتير</a>
