@@ -85,11 +85,6 @@ class AttendanceRecord(models.Model):
                 condition=Q(clock_in__isnull=True) | Q(clock_out__isnull=True) | Q(clock_out__gt=F("clock_in")),
                 name="attendance_clock_out_after_clock_in",
             ),
-            models.CheckConstraint(
-                condition=(Q(record_status="draft", confirmed_at__isnull=True, confirmed_by__isnull=True) |
-                           Q(record_status="confirmed", confirmed_at__isnull=False, confirmed_by__isnull=False)),
-                name="attendance_confirmation_consistent",
-            ),
         ]
 
     def clean(self):
