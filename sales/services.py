@@ -64,10 +64,12 @@ def post_invoice_to_journal(invoice_id, user):
         kwargs["use_rate_override"] = True
         return add_journal_line(*args, **kwargs)
 
-    net_amount = invoice.subtotal - invoice.discount_total
     tax_amount = invoice.tax_total
     total_amount = invoice.grand_total
-    if net_amount < 0 or net_amount + tax_amount != total_amount:
+    # Inclusive tax is already contained in the line total. Revenue is always
+    # the invoice total less the extracted tax, for both inclusive and exclusive lines.
+    net_amount = total_amount - tax_amount
+    if net_amount < 0:
         raise ValidationError("إجماليات الفاتورة غير متطابقة؛ أعد احتسابها قبل الترحيل.")
 
     lines = list(invoice.lines.select_related("item", "warehouse").order_by("pk"))
@@ -82,6 +84,8 @@ def post_invoice_to_journal(invoice_id, user):
                 raise ValidationError("الصنف أو المستودع لا يتبع شركة الفاتورة.")
             if invoice.kind == Invoice.Kind.PURCHASE:
                 taxable_cost = line.quantity * line.unit_price - line.discount_amount
+                if line.tax_inclusive:
+                    taxable_cost -= line.tax_amount
                 if not line.tax_recoverable:
                     taxable_cost += line.tax_amount
                 if taxable_cost < 0:
@@ -122,16 +126,16 @@ def post_invoice_to_journal(invoice_id, user):
                              credit=tax_amount, currency_id=invoice.currency_id,
                              description="ضريبة المبيعات المستحقة")
     elif invoice.kind == Invoice.Kind.PURCHASE:
-        stock_net = sum((
-            line.quantity * line.unit_price - line.discount_amount
-            + (line.tax_amount if not line.tax_recoverable else Decimal("0"))
-            for line in stock_lines
-        ), Decimal("0"))
-        service_net = sum((
-            line.quantity * line.unit_price - line.discount_amount
-            + (line.tax_amount if not line.tax_recoverable else Decimal("0"))
-            for line in lines if not line.item_id
-        ), Decimal("0"))
+        def purchase_cost(line):
+            net = line.quantity * line.unit_price - line.discount_amount
+            if line.tax_inclusive:
+                net -= line.tax_amount
+            if not line.tax_recoverable:
+                net += line.tax_amount
+            return net
+
+        stock_net = sum((purchase_cost(line) for line in stock_lines), Decimal("0"))
+        service_net = sum((purchase_cost(line) for line in lines if not line.item_id), Decimal("0"))
         recoverable_tax = sum((
             line.tax_amount for line in lines if line.tax_recoverable
         ), Decimal("0"))
