@@ -156,11 +156,14 @@ class StockMovement(models.Model):
             errors["item"] = "لا يمكن إنشاء حركة مخزون لخدمة."
         if self.currency_id and self.company_id:
             from currencies.models import CompanyCurrency
-            currency_allowed = self.currency.code == self.company.base_currency or CompanyCurrency.objects.filter(
-                company_id=self.company_id, currency_id=self.currency_id, is_enabled=True
-            ).exists()
-            if not currency_allowed:
-                errors["currency"] = "العملة غير مفعلة لهذه الشركة."
+            if not self.currency.is_active:
+                errors["currency"] = "عملة حركة المخزون غير نشطة."
+            else:
+                currency_allowed = self.currency.code == self.company.base_currency or CompanyCurrency.objects.filter(
+                    company_id=self.company_id, currency_id=self.currency_id, is_enabled=True
+                ).exists()
+                if not currency_allowed:
+                    errors["currency"] = "العملة غير مفعلة لهذه الشركة."
         if errors:
             raise ValidationError(errors)
 
