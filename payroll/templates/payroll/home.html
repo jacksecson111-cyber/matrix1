@@ -1,0 +1,19 @@
+{% extends "dashboard/base.html" %}
+{% block title %}الرواتب | FINORA{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><span class="pill">الموارد البشرية</span><h1>إدارة الرواتب</h1><p class="muted">مسيرات شهرية مستقلة لكل شركة، مع اعتماد وترحيل وصرف موثق.</p></div>
+  {% if can_edit %}<div class="actions"><a class="btn secondary" href="{% url 'payroll:accounting_setup' company.id %}">إعداد الحسابات</a><a class="btn" href="{% url 'payroll:run_create' company.id %}">＋ إنشاء مسيرة</a></div>{% endif %}
+</div>
+<div class="actions"><a class="btn secondary" href="{% url 'payroll:export' company.id 'excel' %}">تصدير Excel</a><a class="btn secondary" href="{% url 'payroll:export' company.id 'word' %}">تصدير Word</a></div>
+<div class="card"><h2>المسيرات الشهرية</h2>
+{% if runs %}<table><thead><tr><th>الفترة</th><th>الإجمالي</th><th>الاستقطاعات</th><th>الصافي</th><th>الحالة</th><th></th></tr></thead><tbody>
+{% for r in runs %}<tr><td>{{ r.month }}/{{ r.year }}</td><td>{{ r.total_gross }}</td><td>{{ r.total_deductions }}</td><td>{{ r.total_net }}</td><td>{{ r.get_status_display }}</td><td><a href="{% url 'payroll:run_detail' company.id r.id %}">التفاصيل</a></td></tr>{% endfor %}
+</tbody></table>{% else %}<div class="empty"><h2>لا توجد مسيرات بعد</h2><p>أعد إعداد الرواتب للموظفين ثم أنشئ مسيرة الشهر.</p></div>{% endif %}
+</div>
+<div class="card" style="margin-top:20px"><h2>إعدادات رواتب الموظفين</h2>
+{% if employees %}<table><thead><tr><th>رقم الموظف</th><th>الاسم</th><th>الحالة</th><th>إعداد الراتب</th></tr></thead><tbody>
+{% for employee in employees %}<tr><td>{{ employee.employee_number }}</td><td>{{ employee.full_name }}</td><td>{{ employee.get_status_display }}</td><td>{% if can_edit %}<a href="{% url 'payroll:employee_salary_setup' company.id employee.id %}">إعداد الراتب والمكونات</a>{% else %}عرض فقط{% endif %}</td></tr>{% endfor %}
+</tbody></table>{% else %}<p class="muted">لا يوجد موظفون مسجلون بعد.</p>{% endif %}
+</div>
+{% endblock %}

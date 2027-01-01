@@ -119,5 +119,6 @@ urlpatterns = [
     path("companies/<int:company_id>/treasury/", include("treasury.urls")),
     path("companies/<int:company_id>/inventory/", include("inventory.urls")),
     path("companies/<int:company_id>/employees/", include("employees.urls")),
+    path("companies/<int:company_id>/payroll/", include("payroll.urls")),
     path("", include("dashboard.urls")),
 ]

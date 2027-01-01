@@ -1,0 +1,101 @@
+from datetime import date
+from decimal import Decimal
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase
+from django.urls import reverse
+from core.models import Company,CompanyMembership
+from employees.models import Employee
+from payroll.models import SalaryStructure,SalaryComponent,PayrollRun,PayrollProfile
+from accounting.models import Account,FiscalYear,AccountingPeriod,JournalEntry
+from currencies.models import Currency,CompanyCurrency
+from treasury.models import TreasuryAccount,CashTransaction
+from payroll.services import generate_payroll_run,approve_payroll_run,post_payroll_run,pay_payroll_line
+
+class PayrollFoundationTests(TestCase):
+    def setUp(self):
+        User=get_user_model()
+        self.owner=User.objects.create_user(username="payroll_owner",password="Strong-test-pass-928!")
+        self.company=Company.objects.create(code="PAY-01",name="Payroll Company",country="FR",base_currency="EUR",timezone="Europe/Paris")
+        CompanyMembership.objects.create(company=self.company,user=self.owner,role=CompanyMembership.OWNER)
+        self.employee=Employee.objects.create(company=self.company,employee_number="P-001",full_name="Payroll Employee",hire_date=date(2026,1,1))
+        SalaryStructure.objects.create(employee=self.employee,base_salary=Decimal("2500.0000"),effective_from=date(2026,1,1))
+        SalaryComponent.objects.create(company=self.company,employee=self.employee,name="بدل نقل",kind="allowance",amount=Decimal("150.0000"),effective_from=date(2026,1,1))
+
+    def test_run_snapshots_salary_components_and_calculates_net(self):
+        run=generate_payroll_run(self.company,2027,1,date(2027,1,31),self.owner)
+        line=run.lines.get(employee=self.employee)
+        self.assertEqual(line.base_salary,Decimal("2500.0000"))
+        self.assertEqual(line.allowances,Decimal("150.0000"))
+        self.assertEqual(line.gross,Decimal("2650.0000"))
+        self.assertEqual(line.deductions,Decimal("0.0000"))
+        self.assertEqual(line.net,Decimal("2650.0000"))
+        self.assertEqual(line.items.count(),1)
+        with self.assertRaises(ValidationError):
+            generate_payroll_run(self.company,2027,1,date(2027,1,31),self.owner)
+
+    def test_approval_freezes_run_state_and_records_approver(self):
+        run=generate_payroll_run(self.company,2027,2,date(2027,2,28),self.owner)
+        approved=approve_payroll_run(run.pk,self.company,self.owner)
+        self.assertEqual(approved.status,PayrollRun.Status.APPROVED)
+        self.assertEqual(approved.approved_by,self.owner)
+        self.assertIsNotNone(approved.approved_at)
+        approved.total_gross += Decimal("1.0000")
+        with self.assertRaises(ValidationError):
+            approved.save()
+
+    def test_salary_structure_rejects_non_positive_salary(self):
+        with self.assertRaises(ValidationError):
+            SalaryStructure.objects.create(employee=self.employee,base_salary="0",effective_from=date(2027,1,1))
+
+    def test_manual_deduction_is_snapshotted_and_subtracted(self):
+        liability=Account.objects.create(company=self.company,code="2190",name="استقطاعات مستحقة",account_type="liability",is_group=False,allow_entries=True)
+        SalaryComponent.objects.create(company=self.company,employee=self.employee,name="استقطاع يدوي",kind="deduction",amount=Decimal("100.0000"),effective_from=date(2026,1,1),liability_account=liability)
+        run=generate_payroll_run(self.company,2027,3,date(2027,3,31),self.owner)
+        line=run.lines.get(employee=self.employee)
+        self.assertEqual(line.gross,Decimal("2650.0000"))
+        self.assertEqual(line.deductions,Decimal("100.0000"))
+        self.assertEqual(line.net,Decimal("2550.0000"))
+        self.assertEqual(line.items.filter(kind="deduction").first().liability_account,liability)
+
+    def test_payroll_export_formats_are_available(self):
+        self.client.force_login(self.owner)
+        excel=self.client.get(reverse("payroll:export",args=[self.company.pk,"excel"]))
+        word=self.client.get(reverse("payroll:export",args=[self.company.pk,"word"]))
+        self.assertEqual(excel.status_code,200)
+        self.assertEqual(excel["Content-Type"],"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.assertEqual(word.status_code,200)
+        self.assertEqual(word["Content-Type"],"application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+    def test_employee_from_another_company_cannot_be_opened_in_payroll(self):
+        other=Company.objects.create(code="PAY-02",name="Other Payroll Company",country="FR",base_currency="EUR",timezone="Europe/Paris")
+        outsider=Employee.objects.create(company=other,employee_number="P-OTHER",full_name="Other Employee",hire_date=date(2026,1,1))
+        self.client.force_login(self.owner)
+        response=self.client.get(reverse("payroll:employee_salary_setup",args=[self.company.pk,outsider.pk]))
+        self.assertEqual(response.status_code,404)
+
+    def test_payroll_posts_balanced_journal_and_pays_through_treasury(self):
+        eur=Currency.objects.create(code="EUR",name_ar="اليورو",name_en="Euro")
+        CompanyCurrency.objects.create(company=self.company,currency=eur,is_enabled=True,is_default=True)
+        expense=Account.objects.create(company=self.company,code="6100",name="Payroll expense",account_type="expense")
+        payable=Account.objects.create(company=self.company,code="2100",name="Salaries payable",account_type="liability")
+        deduction=Account.objects.create(company=self.company,code="2110",name="Deductions payable",account_type="liability")
+        SalaryComponent.objects.create(company=self.company,employee=self.employee,name="Manual deduction",kind="deduction",amount=Decimal("100.0000"),effective_from=date(2026,1,1),liability_account=deduction)
+        PayrollProfile.objects.create(company=self.company,expense_account=expense,payable_account=payable)
+        year=FiscalYear.objects.create(company=self.company,code="2027",name="FY 2027",start_date=date(2027,1,1),end_date=date(2027,12,31))
+        AccountingPeriod.objects.create(fiscal_year=year,period_number=1,name="January",start_date=date(2027,1,1),end_date=date(2027,1,31))
+        run=generate_payroll_run(self.company,2027,1,date(2027,1,31),self.owner)
+        approve_payroll_run(run.pk,self.company,self.owner)
+        entry=post_payroll_run(run.pk,self.company,self.owner)
+        self.assertEqual(entry.status,JournalEntry.Status.POSTED)
+        self.assertEqual(sum((x.base_debit for x in entry.lines.all()),Decimal("0")),Decimal("2650.0000"))
+        self.assertEqual(sum((x.base_credit for x in entry.lines.all()),Decimal("0")),Decimal("2650.0000"))
+        cash_gl=Account.objects.create(company=self.company,code="1000",name="Main cash",account_type="asset")
+        treasury=TreasuryAccount.objects.create(company=self.company,name="Main cash",kind=TreasuryAccount.Kind.CASH,gl_account=cash_gl,currency=eur)
+        line=run.lines.get(employee=self.employee)
+        movement=pay_payroll_line(line.pk,self.company,treasury,Decimal("1000.0000"),self.owner)
+        self.assertEqual(movement.status,CashTransaction.Status.POSTED)
+        line.refresh_from_db()
+        self.assertEqual(line.paid_amount,Decimal("1000.0000"))
+        self.assertEqual(line.outstanding,Decimal("1550.0000"))
+        self.assertEqual(line.payments.count(),1)

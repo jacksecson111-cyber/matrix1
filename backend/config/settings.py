@@ -21,7 +21,7 @@ CSRF_TRUSTED_ORIGINS = [x.strip() for x in os.environ.get("DJANGO_CSRF_TRUSTED_O
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
-    "core", "currencies", "accounting", "parties", "sales", "audit", "dashboard", "treasury", "inventory", "employees",
+    "core", "currencies", "accounting", "parties", "sales", "audit", "dashboard", "treasury", "inventory", "employees", "payroll",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
