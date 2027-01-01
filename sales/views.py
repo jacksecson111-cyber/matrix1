@@ -221,6 +221,74 @@ def invoice_print(request, company_id, invoice_id):
 
 
 @login_required
+
+@login_required
+def tax_code_list(request, company_id):
+    company, can_edit = _scope(request, company_id)
+    if request.method == "POST":
+        if not can_edit:
+            return HttpResponseForbidden("صلاحية العرض فقط.")
+        action = request.POST.get("action")
+        try:
+            if action == "create":
+                code = TaxCode(
+                    company=company,
+                    country_code=company.country,
+                    code=request.POST.get("code", "").strip().upper(),
+                    name=request.POST.get("name", "").strip(),
+                    rate=Decimal(request.POST.get("rate", "")),
+                    effective_from=date.fromisoformat(request.POST.get("effective_from", "")),
+                    effective_to=date.fromisoformat(request.POST["effective_to"]) if request.POST.get("effective_to") else None,
+                    tax_inclusive=request.POST.get("tax_inclusive") == "on",
+                    recoverable=request.POST.get("recoverable") == "on",
+                )
+                code.full_clean()
+                reason = request.POST.get("reason", "").strip()
+                if not reason:
+                    raise ValidationError("اذكر سبب إضافة رمز الضريبة.")
+                with transaction.atomic():
+                    code.save()
+                    AuditLog.objects.create(
+                        company=company, user=request.user, action=AuditLog.Action.CREATE,
+                        entity_type="TaxCode", object_id=str(code.pk),
+                        object_label=f"{code.code} — {code.name}",
+                        changes={"code": code.code, "name": code.name, "rate": str(code.rate),
+                                 "effective_from": code.effective_from.isoformat(),
+                                 "tax_inclusive": code.tax_inclusive, "recoverable": code.recoverable},
+                        reason=reason,
+                    )
+                messages.success(request, "تمت إضافة رمز الضريبة وتسجيله في سجل التدقيق.")
+            elif action == "deactivate":
+                code = get_object_or_404(TaxCode, pk=request.POST.get("tax_code_id"), company=company)
+                if not code.is_active:
+                    raise ValidationError("رمز الضريبة غير نشط بالفعل.")
+                reason = request.POST.get("reason", "").strip()
+                if not reason:
+                    raise ValidationError("اذكر سبب إيقاف رمز الضريبة.")
+                with transaction.atomic():
+                    code.is_active = False
+                    code.save()
+                    AuditLog.objects.create(
+                        company=company, user=request.user, action=AuditLog.Action.UPDATE,
+                        entity_type="TaxCode", object_id=str(code.pk),
+                        object_label=f"{code.code} — {code.name}",
+                        changes={"is_active": {"old": True, "new": False}},
+                        reason=reason,
+                    )
+                messages.success(request, "تم إيقاف الرمز؛ ولن يظهر في الفواتير الجديدة، مع بقاء الفواتير السابقة كما هي.")
+            else:
+                raise ValidationError("إجراء غير معروف.")
+        except (ValidationError, ValueError, InvalidOperation, IntegrityError) as exc:
+            messages.error(request, str(exc))
+        return redirect("sales:tax_code_list", company_id=company.pk)
+
+    codes = TaxCode.objects.filter(company=company).order_by("code", "-effective_from")
+    return render(request, "sales/tax_code_list.html", {
+        "company": company, "tax_codes": codes, "can_edit": can_edit,
+        "today": date.today().isoformat(),
+    })
+
+
 def invoice_accounting_settings(request, company_id):
     company, can_edit = _scope(request, company_id)
     if not can_edit:
