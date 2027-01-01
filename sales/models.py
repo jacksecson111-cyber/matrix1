@@ -187,6 +187,7 @@ class Payment(models.Model):
         ordering = ["-payment_date", "-id"]
         constraints = [
             models.CheckConstraint(condition=Q(amount__gt=0), name="invoice_payment_amount_positive"),
+            models.CheckConstraint(condition=Q(exchange_rate__gt=0), name="invoice_payment_exchange_rate_positive"),
         ]
 
     def clean(self):
