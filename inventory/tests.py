@@ -215,3 +215,24 @@ class InventoryWorkflowTests(TestCase):
         self.assertEqual(balance.average_unit_cost, Decimal("0"))
         issue.refresh_from_db()
         self.assertEqual(issue.valuation_total, Decimal("1.00"))
+
+    def test_viewer_can_export_inventory_but_cannot_create_or_post_movements(self):
+        movement = self.make_movement()
+        self.client.force_login(self.viewer)
+        for file_type in ("excel", "word"):
+            response = self.client.get(
+                reverse("inventory:export", args=[self.company.pk, file_type])
+            )
+            self.assertEqual(response.status_code, 200)
+        for route, args in (
+            ("inventory:item_create", [self.company.pk]),
+            ("inventory:warehouse_create", [self.company.pk]),
+            ("inventory:movement_create", [self.company.pk]),
+            ("inventory:movement_post", [self.company.pk, movement.pk]),
+        ):
+            with self.subTest(route=route):
+                response = self.client.post(reverse(route, args=args), {})
+                self.assertEqual(response.status_code, 403)
+        movement.refresh_from_db()
+        self.assertEqual(movement.status, StockMovement.Status.DRAFT)
+        self.assertFalse(StockBalance.objects.filter(company=self.company).exists())

@@ -210,3 +210,24 @@ class MonthlyAttendanceSummaryTests(EmployeeAttendanceTests):
         self.assertEqual(response.context["total_overtime_minutes"], 45)
         self.assertEqual(response.context["present_count"], 1)
         self.assertContains(response, "تأخير 10 د")
+
+    def test_viewer_can_read_attendance_monthly_and_export_files(self):
+        record = self.make_attendance()
+        self.client.force_login(self.viewer)
+        monthly = self.client.get(
+            reverse("employees:attendance_monthly", args=[self.company.pk]),
+            {"year": "2026", "month": "12"},
+        )
+        self.assertEqual(monthly.status_code, 200)
+        self.assertContains(monthly, "Test Employee")
+        for file_type in ("excel", "word"):
+            response = self.client.get(
+                reverse("employees:export", args=[self.company.pk, file_type])
+            )
+            self.assertEqual(response.status_code, 200)
+        response = self.client.post(
+            reverse("employees:attendance_confirm", args=[self.company.pk, record.pk]), {}
+        )
+        self.assertEqual(response.status_code, 403)
+        record.refresh_from_db()
+        self.assertEqual(record.record_status, AttendanceRecord.RecordStatus.DRAFT)
