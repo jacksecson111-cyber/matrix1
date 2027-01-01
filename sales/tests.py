@@ -312,8 +312,9 @@ class InvoiceJournalPostingTests(TestCase):
 
     def test_purchase_payment_recognizes_realized_fx_loss_at_payment_date_rate(self):
         usd, _gain, loss = self._configure_payment_fx()
+        supplier = Party.objects.create(company=self.company, code="SUP-FX-PAY", name="FX supplier", kind=Party.Kind.SUPPLIER)
         invoice = Invoice.objects.create(
-            company=self.company, party=self.supplier, currency=usd, kind=Invoice.Kind.PURCHASE,
+            company=self.company, party=supplier, currency=usd, kind=Invoice.Kind.PURCHASE,
             issue_date=date(2026, 1, 5), exchange_rate=Decimal("0.9000000000"),
         )
         InvoiceLine.objects.create(invoice=invoice, description="USD purchase", quantity=1, unit_price=Decimal("100"))
