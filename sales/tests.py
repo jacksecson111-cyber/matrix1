@@ -208,7 +208,7 @@ class InvoiceJournalPostingTests(TestCase):
         self.assertEqual(balance.inventory_value, Decimal("100.0000"))
         self.assertEqual(entry.lines.get(account=inventory_account).base_debit, Decimal("100.0000"))
         self.assertEqual(entry.lines.get(account=self.expense).base_debit, Decimal("110.0000"))
-        self.assertEqual(entry.lines.get(account=self.input_tax).base_debit, Decimal("20.0000"))
+        self.assertEqual(entry.lines.get(account=self.input_tax).base_debit, Decimal("10.0000"))
         self.assertEqual(entry.lines.get(account=self.ap).base_credit, Decimal("220.0000"))
 
     def test_purchase_tax_recoverability_is_not_assumed_by_default(self):
