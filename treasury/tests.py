@@ -370,6 +370,9 @@ class TreasuryWorkflowTests(TestCase):
         )
         match_statement_line(source_line.pk, self.owner, transfer_id=transfer.pk)
         match_statement_line(destination_line.pk, self.owner, transfer_id=transfer.pk)
+        from treasury.reconciliation_services import complete_reconciliation
+        self.assertEqual(complete_reconciliation(source_statement.pk, self.owner).status, BankStatement.Status.RECONCILED)
+        self.assertEqual(complete_reconciliation(destination_statement.pk, self.owner).status, BankStatement.Status.RECONCILED)
         source_line.refresh_from_db()
         destination_line.refresh_from_db()
         self.assertEqual(source_line.status, BankStatementLine.Status.MATCHED)
