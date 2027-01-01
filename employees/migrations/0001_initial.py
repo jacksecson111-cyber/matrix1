@@ -53,5 +53,4 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(model_name="employee", constraint=models.CheckConstraint(condition=models.Q(("termination_date__isnull", True), ("termination_date__gte", models.F("hire_date")), _connector="OR"), name="employee_termination_after_hire")),
         migrations.AddConstraint(model_name="attendancerecord", constraint=models.UniqueConstraint(fields=("employee", "work_date"), name="one_attendance_per_employee_day")),
         migrations.AddConstraint(model_name="attendancerecord", constraint=models.CheckConstraint(condition=models.Q(("clock_in__isnull", True), ("clock_out__isnull", True), ("clock_out__gt", models.F("clock_in")), _connector="OR"), name="attendance_clock_out_after_clock_in")),
-        migrations.AddConstraint(model_name="attendancerecord", constraint=models.CheckConstraint(condition=models.Q(models.Q(("record_status", "draft"), ("confirmed_at__isnull", True), ("confirmed_by__isnull", True)), models.Q(("record_status", "confirmed"), ("confirmed_at__isnull", False), ("confirmed_by__isnull", False)), _connector="OR"), name="attendance_confirmation_consistent")),
     ]
