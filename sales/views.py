@@ -527,7 +527,15 @@ def draft_notes(request, company_id):
         content = request.POST.get("content", "").strip()
         try:
             note = DraftNote(company=company, author=request.user, title=title, content=content)
-            note.save()
+            with transaction.atomic():
+                note.save()
+                AuditLog.objects.create(
+                    company=company, user=request.user, action=AuditLog.Action.CREATE,
+                    entity_type="DraftNote", object_id=str(note.pk),
+                    object_label=note.title,
+                    changes={"status": note.status, "title": note.title, "content": note.content},
+                    reason="إنشاء مسودة ملاحظة",
+                )
             messages.success(request, "تم حفظ الملاحظة كمسودة. لن تصبح نهائية إلا عند اعتمادها صراحةً.")
             return redirect("sales:draft_note_detail", company_id=company.pk, note_id=note.pk)
         except ValidationError as exc:
@@ -543,25 +551,44 @@ def draft_note_detail(request, company_id, note_id):
         return HttpResponseForbidden("صلاحية العرض فقط.")
     note = get_object_or_404(DraftNote.objects.select_related("author"), pk=note_id, company=company)
     if request.method == "POST":
-        if note.status != DraftNote.Status.DRAFT:
-            return HttpResponseForbidden("الملاحظة النهائية غير قابلة للتعديل.")
-        if request.POST.get("action") == "finalize":
+        try:
             with transaction.atomic():
                 locked = DraftNote.objects.select_for_update().get(pk=note.pk, company=company)
-                if locked.status == DraftNote.Status.DRAFT:
-                    locked.status = DraftNote.Status.FINALIZED
+                if locked.status != DraftNote.Status.DRAFT:
+                    return HttpResponseForbidden("الملاحظة النهائية غير قابلة للتعديل.")
+                if request.POST.get("action") == "finalize":
                     from django.utils import timezone
+                    locked.status = DraftNote.Status.FINALIZED
                     locked.finalized_at = timezone.now()
                     locked.save()
-            messages.success(request, "تم اعتماد الملاحظة وأصبحت للقراءة فقط.")
-        else:
-            note.title = request.POST.get("title", "").strip()
-            note.content = request.POST.get("content", "").strip()
-            try:
-                note.save()
-                messages.success(request, "تم حفظ مسودة الملاحظة.")
-            except ValidationError as exc:
-                messages.error(request, " ".join(exc.messages))
+                    AuditLog.objects.create(
+                        company=company, user=request.user, action=AuditLog.Action.UPDATE,
+                        entity_type="DraftNote", object_id=str(locked.pk),
+                        object_label=locked.title,
+                        changes={"status": {"old": DraftNote.Status.DRAFT, "new": DraftNote.Status.FINALIZED},
+                                 "finalized_at": locked.finalized_at.isoformat()},
+                        reason="اعتماد الملاحظة نهائياً",
+                    )
+                    messages.success(request, "تم اعتماد الملاحظة وأصبحت للقراءة فقط.")
+                else:
+                    old_values = {"title": locked.title, "content": locked.content}
+                    locked.title = request.POST.get("title", "").strip()
+                    locked.content = request.POST.get("content", "").strip()
+                    locked.save()
+                    changes = {
+                        field: {"old": old_values[field], "new": getattr(locked, field)}
+                        for field in old_values if old_values[field] != getattr(locked, field)
+                    }
+                    if changes:
+                        AuditLog.objects.create(
+                            company=company, user=request.user, action=AuditLog.Action.UPDATE,
+                            entity_type="DraftNote", object_id=str(locked.pk),
+                            object_label=locked.title, changes=changes,
+                            reason="تعديل مسودة ملاحظة",
+                        )
+                    messages.success(request, "تم حفظ مسودة الملاحظة.")
+        except ValidationError as exc:
+            messages.error(request, " ".join(exc.messages))
         return redirect("sales:draft_note_detail", company_id=company.pk, note_id=note.pk)
     return render(request, "sales/draft_note_detail.html", {
         "company": company, "note": note, "is_draft": note.status == DraftNote.Status.DRAFT,
