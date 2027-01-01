@@ -1,0 +1,13 @@
+{% extends "dashboard/base.html" %}
+{% block title %}موظف جديد | FINORA{% endblock %}
+{% block content %}<div class="page-head"><div><h1>إضافة موظف</h1><p class="muted">{{ company.name }}</p></div><a class="btn secondary" href="{% url 'employees:home' company.id %}">العودة</a></div>
+<div class="card"><form method="post">{% csrf_token %}<div class="form-grid">
+<div><label>رقم الموظف *</label><input name="employee_number" required maxlength="40"></div>
+<div><label>الاسم الكامل *</label><input name="full_name" required maxlength="200"></div>
+<div><label>المسمى الوظيفي</label><input name="job_title" maxlength="120"></div>
+<div><label>الفرع</label><select name="branch"><option value="">المقر الرئيسي / دون فرع</option>{% for branch in branches %}<option value="{{ branch.id }}">{{ branch.name }}</option>{% endfor %}</select></div>
+<div><label>البريد الإلكتروني</label><input name="email" type="email"></div>
+<div><label>الهاتف</label><input name="phone"></div>
+<div><label>تاريخ التعيين *</label><input name="hire_date" type="date" required></div>
+<div><label>الحالة</label><select name="status"><option value="active">على رأس العمل</option><option value="inactive">غير نشط</option></select></div>
+</div><button type="submit">حفظ الموظف</button></form></div>{% endblock %}
