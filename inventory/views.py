@@ -11,6 +11,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 
 from core.models import Company, CompanyMembership, Branch
+from core.utils import company_today
 from currencies.models import Currency
 from .models import Item, Warehouse, StockBalance, StockMovement
 from .services import post_stock_movement
@@ -135,7 +136,7 @@ def movement_create(request, company_id):
             messages.error(request, str(exc))
     return render(request, "inventory/movement_form.html", {
         "company": company, "warehouses": warehouses, "items": items,
-        "currencies": currencies, "today": date.today().isoformat(),
+        "currencies": currencies, "today": company_today(company).isoformat(),
     })
 
 

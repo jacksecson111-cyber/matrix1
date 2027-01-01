@@ -90,3 +90,22 @@ class FirstOwnerBootstrapTests(TestCase):
         self.assertTrue(owner.is_staff)
         self.assertTrue(owner.check_password(password))
         self.assertEqual(self.client.get("/_setup/first-owner/").status_code, 410)
+
+
+from datetime import date, datetime, timezone as datetime_timezone
+from unittest.mock import patch
+from .utils import company_today
+
+
+class CompanyLocalDateTests(TestCase):
+    def test_company_local_date_crosses_utc_year_boundary(self):
+        company = Company(timezone="Europe/Paris")
+        utc_now = datetime(2026, 12, 31, 23, 30, tzinfo=datetime_timezone.utc)
+        with patch("core.utils.timezone.now", return_value=utc_now):
+            self.assertEqual(company_today(company), date(2027, 1, 1))
+
+    def test_company_local_date_uses_damascus_offset(self):
+        company = Company(timezone="Asia/Damascus")
+        utc_now = datetime(2026, 12, 31, 22, 30, tzinfo=datetime_timezone.utc)
+        with patch("core.utils.timezone.now", return_value=utc_now):
+            self.assertEqual(company_today(company), date(2027, 1, 1))

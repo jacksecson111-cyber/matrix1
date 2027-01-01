@@ -8,6 +8,7 @@ from django.db.models import Max, Q
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from core.models import Company, CompanyMembership
+from core.utils import company_today
 from currencies.models import CompanyCurrency, Currency, ExchangeRate
 from parties.models import Party
 from accounting.models import Account, JournalEntry
@@ -98,7 +99,7 @@ def invoice_create(request, company_id):
             messages.error(request, str(exc))
     return render(request, "sales/invoice_form.html", {
         "company": company, "parties": parties, "currencies": currencies,
-        "today": date.today().isoformat(),
+        "today": company_today(company).isoformat(),
     })
 
 
@@ -196,7 +197,7 @@ def invoice_detail(request, company_id, invoice_id):
         "company": company, "invoice": invoice, "lines": invoice.lines.all(),
         "payments": invoice.payments.all(), "editable": editable, "can_edit": can_edit,
         "can_pay": can_edit and invoice.status == Invoice.Status.ISSUED and invoice.balance_due > 0,
-        "today": date.today().isoformat(),
+        "today": company_today(company).isoformat(),
         "stock_items": stock_items,
         "warehouses": active_warehouses,
         "tax_codes": TaxCode.objects.filter(company=company, country_code=company.country, is_active=True, effective_from__lte=invoice.issue_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=invoice.issue_date)).order_by("code"),
@@ -285,7 +286,7 @@ def tax_code_list(request, company_id):
     codes = TaxCode.objects.filter(company=company).order_by("code", "-effective_from")
     return render(request, "sales/tax_code_list.html", {
         "company": company, "tax_codes": codes, "can_edit": can_edit,
-        "today": date.today().isoformat(),
+        "today": company_today(company).isoformat(),
     })
 
 
@@ -432,7 +433,7 @@ def invoice_export_word(request, company_id):
     document = Document()
     heading = document.add_heading(f"تقرير الفواتير — {company.name}", level=0)
     _rtl_paragraph(heading)
-    paragraph = document.add_paragraph(f"تاريخ التصدير: {date.today().isoformat()}")
+    paragraph = document.add_paragraph(f"تاريخ التصدير: {company_today(company).isoformat()}")
     _rtl_paragraph(paragraph)
     table = document.add_table(rows=1, cols=8)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -998,7 +999,7 @@ def receivables_payables_aging(request, company_id):
     company, _can_edit = _scope(request, company_id)
     as_of_raw = request.GET.get("as_of", "").strip()
     try:
-        as_of_date = date.fromisoformat(as_of_raw) if as_of_raw else date.today()
+        as_of_date = date.fromisoformat(as_of_raw) if as_of_raw else company_today(company)
     except ValueError:
         messages.error(request, "تاريخ التقرير غير صالح.")
         return redirect("sales:receivables_payables_aging", company_id=company.pk)
@@ -1013,7 +1014,7 @@ def receivables_payables_aging(request, company_id):
 def receivables_payables_aging_export(request, company_id, file_type):
     company, _can_edit = _scope(request, company_id)
     try:
-        as_of_date = date.fromisoformat(request.GET.get("as_of", "").strip()) if request.GET.get("as_of") else date.today()
+        as_of_date = date.fromisoformat(request.GET.get("as_of", "").strip()) if request.GET.get("as_of") else company_today(company)
     except ValueError:
         return HttpResponse("تاريخ التقرير غير صالح.", status=400)
     rows, summary = _receivables_payables_aging(company, as_of_date)

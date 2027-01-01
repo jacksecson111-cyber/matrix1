@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 
 from core.models import Company, CompanyMembership, Branch
+from core.utils import company_today
 from accounting.models import Account
 from audit.models import AuditLog
 from currencies.models import Currency, CompanyCurrency
@@ -196,7 +197,7 @@ def transaction_create(request, company_id):
     return render(request, "treasury/transaction_form.html", {
         "company": company, "treasury_accounts": treasury_accounts,
         "counterpart_accounts": counterpart_accounts, "parties": parties,
-        "today": date.today().isoformat(),
+        "today": company_today(company).isoformat(),
     })
 
 
@@ -300,7 +301,7 @@ def transfer_create(request, company_id):
         except (ValidationError, ValueError, InvalidOperation, IntegrityError) as exc:
             messages.error(request, str(exc))
     return render(request, "treasury/transfer_form.html", {
-        "company": company, "accounts": accounts, "today": date.today().isoformat(),
+        "company": company, "accounts": accounts, "today": company_today(company).isoformat(),
     })
 
 
@@ -385,7 +386,7 @@ def statement_create(request, company_id):
             messages.error(request, str(exc))
             return redirect("treasury:statement_create", company_id=company.pk)
     return render(request, "treasury/statement_form.html", {
-        "company": company, "accounts": accounts, "today": date.today().isoformat(),
+        "company": company, "accounts": accounts, "today": company_today(company).isoformat(),
     })
 
 

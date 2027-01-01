@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.http import Http404,HttpResponse,HttpResponseForbidden
 from django.shortcuts import get_object_or_404,redirect,render
 from core.models import Company,CompanyMembership
+from core.utils import company_today
 from treasury.models import TreasuryAccount
 from accounting.models import Account
 from employees.models import Employee
@@ -34,7 +35,7 @@ def run_create(request,company_id):
             run=generate_payroll_run(company,int(request.POST.get("year")),int(request.POST.get("month")),date.fromisoformat(request.POST.get("payment_date")),request.user)
             messages.success(request,"تم إنشاء مسودة المسيرة وتثبيت تفاصيل الرواتب."); return redirect("payroll:run_detail",company_id=company.pk,run_id=run.pk)
         except (ValidationError,ValueError,TypeError,InvalidOperation) as exc: messages.error(request,str(exc))
-    return render(request,"payroll/run_form.html",{"company":company,"today":date.today().isoformat(),"year":date.today().year,"month":date.today().month})
+    return render(request,"payroll/run_form.html",{"company":company,"today":company_today(company).isoformat(),"year":company_today(company).year,"month":company_today(company).month})
 @login_required
 def run_detail(request,company_id,run_id):
     company,member=scope(request,company_id); run=get_object_or_404(PayrollRun.objects.prefetch_related("lines__items","lines__payments"),pk=run_id,company=company)
@@ -97,7 +98,7 @@ def employee_salary_setup(request,company_id,employee_id):
                 messages.success(request,"تمت إضافة مكون الراتب.")
             return redirect("payroll:employee_salary_setup",company_id=company.pk,employee_id=employee.pk)
         except (ValidationError,ValueError,InvalidOperation) as exc: messages.error(request,str(exc))
-    return render(request,"payroll/employee_salary_setup.html",{"company":company,"employee":employee,"structure":structure,"components":components,"accounts":accounts,"today":date.today().isoformat(),"kinds":SalaryComponent.Kind.choices})
+    return render(request,"payroll/employee_salary_setup.html",{"company":company,"employee":employee,"structure":structure,"components":components,"accounts":accounts,"today":company_today(company).isoformat(),"kinds":SalaryComponent.Kind.choices})
 
 @login_required
 @transaction.atomic

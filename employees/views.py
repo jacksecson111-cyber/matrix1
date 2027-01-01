@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date, parse_time
 
 from core.models import Company, CompanyMembership, Branch
+from core.utils import company_today
 from audit.models import AuditLog
 from .models import Employee, AttendanceRecord, WorkShift
 from .services import confirm_attendance
@@ -44,7 +45,7 @@ def home(request, company_id):
         "company": company, "employees": employees, "attendance": attendance,
         "can_edit": _can_edit(request, membership),
         "active_count": employees.filter(status=Employee.Status.ACTIVE).count(),
-        "today": date.today(),
+        "today": company_today(company),
     })
 
 
@@ -127,7 +128,7 @@ def attendance_create(request, company_id):
     return render(request, "employees/attendance_form.html", {
         "company": company, "employees": employees,
         "statuses": AttendanceRecord.AttendanceStatus.choices,
-        "today": date.today(),
+        "today": company_today(company),
     })
 
 
@@ -152,8 +153,8 @@ def attendance_monthly(request, company_id):
     raw_year = request.GET.get("year", "").strip()
     raw_month = request.GET.get("month", "").strip()
     try:
-        year = int(raw_year) if raw_year else date.today().year
-        month = int(raw_month) if raw_month else date.today().month
+        year = int(raw_year) if raw_year else company_today(company).year
+        month = int(raw_month) if raw_month else company_today(company).month
         if not 1 <= month <= 12 or not 2000 <= year <= 2100:
             raise ValueError
     except ValueError:

@@ -12,6 +12,7 @@ from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 from core.models import Company, CompanyMembership
+from core.utils import company_today
 from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry, JournalLine
 from accounting.services import add_journal_line, post_journal_entry
@@ -82,7 +83,7 @@ def company_create(request):
                     )
                     CompanyMembership.objects.create(company=company, user=request.user, role=CompanyMembership.OWNER)
                     CompanyCurrency.objects.create(company=company, currency=base_currency, is_enabled=True, is_default=True)
-                    year_value = date.today().year
+                    year_value = company_today(company).year
                     fiscal_year = FiscalYear.objects.create(
                         company=company, code=str(year_value), name=str(year_value),
                         start_date=date(year_value, 1, 1), end_date=date(year_value, 12, 31),
@@ -371,7 +372,7 @@ def _trial_balance_data(company, start_date=None, end_date=None):
 def trial_balance(request, company_id):
     company, membership = _company_access(request, company_id)
     start_raw = request.GET.get("from", "").strip()
-    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_raw = request.GET.get("to", "").strip() or company_today(company).isoformat()
     start_date = parse_date(start_raw) if start_raw else None
     end_date = parse_date(end_raw)
     if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
@@ -387,7 +388,7 @@ def trial_balance(request, company_id):
 def trial_balance_export_excel(request, company_id):
     company, _membership = _company_access(request, company_id)
     start_raw = request.GET.get("from", "").strip()
-    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_raw = request.GET.get("to", "").strip() or company_today(company).isoformat()
     start_date = parse_date(start_raw) if start_raw else None
     end_date = parse_date(end_raw)
     if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
@@ -420,7 +421,7 @@ def trial_balance_export_excel(request, company_id):
 def trial_balance_export_word(request, company_id):
     company, _membership = _company_access(request, company_id)
     start_raw = request.GET.get("from", "").strip()
-    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_raw = request.GET.get("to", "").strip() or company_today(company).isoformat()
     start_date = parse_date(start_raw) if start_raw else None
     end_date = parse_date(end_raw)
     if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
@@ -498,7 +499,7 @@ def general_ledger(request, company_id):
     opening = closing = Decimal("0")
     rows = []
     start_raw = request.GET.get("from", "").strip()
-    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_raw = request.GET.get("to", "").strip() or company_today(company).isoformat()
     start_date = parse_date(start_raw) if start_raw else None
     end_date = parse_date(end_raw)
     if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
@@ -521,7 +522,7 @@ def general_ledger_export(request, company_id, file_type):
         is_active=True, is_group=False,
     )
     start_raw = request.GET.get("from", "").strip()
-    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_raw = request.GET.get("to", "").strip() or company_today(company).isoformat()
     start_date = parse_date(start_raw) if start_raw else None
     end_date = parse_date(end_raw)
     if (start_raw and not start_date) or not end_date or (start_date and start_date > end_date):
@@ -605,7 +606,7 @@ def _income_statement_data(company, start_date, end_date):
 @login_required
 def income_statement(request, company_id):
     company, membership = _company_access(request, company_id)
-    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_raw = request.GET.get("to", "").strip() or company_today(company).isoformat()
     end_date = parse_date(end_raw)
     start_raw = request.GET.get("from", "").strip()
     if not end_date:
@@ -633,7 +634,7 @@ def income_statement(request, company_id):
 @login_required
 def income_statement_export(request, company_id, file_type):
     company, membership = _company_access(request, company_id)
-    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_raw = request.GET.get("to", "").strip() or company_today(company).isoformat()
     end_date = parse_date(end_raw)
     start_raw = request.GET.get("from", "").strip()
     if not end_date:
@@ -754,7 +755,7 @@ def _balance_sheet_data(company, end_date):
 @login_required
 def balance_sheet(request, company_id):
     company, membership = _company_access(request, company_id)
-    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_raw = request.GET.get("to", "").strip() or company_today(company).isoformat()
     end_date = parse_date(end_raw)
     if not end_date:
         return HttpResponse("تاريخ التقرير غير صالح.", status=400)
@@ -772,7 +773,7 @@ def balance_sheet(request, company_id):
 @login_required
 def balance_sheet_export(request, company_id, file_type):
     company, membership = _company_access(request, company_id)
-    end_raw = request.GET.get("to", "").strip() or date.today().isoformat()
+    end_raw = request.GET.get("to", "").strip() or company_today(company).isoformat()
     end_date = parse_date(end_raw)
     if not end_date:
         return HttpResponse("تاريخ التقرير غير صالح.", status=400)
