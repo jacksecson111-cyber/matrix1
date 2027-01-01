@@ -663,6 +663,10 @@ class InvoicePrintAccessTests(TestCase):
         self.assertEqual(response.status_code, 302)
         note = DraftNote.objects.get(company=self.company, title="متابعة العميل")
         self.assertEqual(note.status, DraftNote.Status.DRAFT)
+        self.assertTrue(AuditLog.objects.filter(
+            company=self.company, entity_type="DraftNote", object_id=str(note.pk),
+            action=AuditLog.Action.CREATE,
+        ).exists())
         response = self.client.post(
             f"/companies/{self.company.pk}/sales/notes/{note.pk}/",
             {"action": "save", "title": "متابعة العميل المعدلة", "content": "تحديث المسودة"},
@@ -670,6 +674,10 @@ class InvoicePrintAccessTests(TestCase):
         self.assertEqual(response.status_code, 302)
         note.refresh_from_db()
         self.assertEqual(note.content, "تحديث المسودة")
+        self.assertTrue(AuditLog.objects.filter(
+            company=self.company, entity_type="DraftNote", object_id=str(note.pk),
+            action=AuditLog.Action.UPDATE, reason="تعديل مسودة ملاحظة",
+        ).exists())
         response = self.client.post(
             f"/companies/{self.company.pk}/sales/notes/{note.pk}/",
             {"action": "finalize"},
@@ -678,6 +686,10 @@ class InvoicePrintAccessTests(TestCase):
         note.refresh_from_db()
         self.assertEqual(note.status, DraftNote.Status.FINALIZED)
         self.assertIsNotNone(note.finalized_at)
+        self.assertTrue(AuditLog.objects.filter(
+            company=self.company, entity_type="DraftNote", object_id=str(note.pk),
+            action=AuditLog.Action.UPDATE, reason="اعتماد الملاحظة نهائياً",
+        ).exists())
         with self.assertRaises(ValidationError):
             note.content = "محاولة تغيير بعد الاعتماد"
             note.save()
