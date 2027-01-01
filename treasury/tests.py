@@ -131,6 +131,36 @@ class TreasuryWorkflowTests(TestCase):
             sum((line.base_debit for line in entry.lines.all()), Decimal("0")),
             sum((line.base_credit for line in entry.lines.all()), Decimal("0")),
         )
+        ExchangeRate.objects.create(
+            company=self.company, from_currency=usd, to_currency=self.eur,
+            rate=Decimal("0.9500000000"), effective_date=date(2026, 1, 20),
+        )
+        self.assertEqual(post_treasury_transfer(transfer.pk, self.owner).pk, entry.pk)
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.destination_exchange_rate, Decimal("0.9000000000"))
+
+
+    def test_owner_can_save_company_fx_settings_with_audit_reason(self):
+        from audit.models import AuditLog
+        gain = Account.objects.create(company=self.company, code="4901", name="Treasury FX Gain", account_type="revenue")
+        loss = Account.objects.create(company=self.company, code="5901", name="Treasury FX Loss", account_type="expense")
+        self.client.force_login(self.owner)
+        response = self.client.post(
+            reverse("treasury:fx_settings", args=[self.company.pk]),
+            {"fx_gain_account": gain.pk, "fx_loss_account": loss.pk, "reason": "تهيئة إعدادات التحويلات متعددة العملات"},
+        )
+        self.assertEqual(response.status_code, 302)
+        from treasury.models import TreasuryAccountingProfile
+        profile = TreasuryAccountingProfile.objects.get(company=self.company)
+        self.assertEqual(profile.fx_gain_account_id, gain.pk)
+        self.assertEqual(profile.fx_loss_account_id, loss.pk)
+        audit = AuditLog.objects.get(entity_type="TreasuryAccountingProfile", object_id=str(profile.pk))
+        self.assertEqual(audit.reason, "تهيئة إعدادات التحويلات متعددة العملات")
+
+    def test_viewer_cannot_change_treasury_fx_settings(self):
+        self.client.force_login(self.viewer)
+        response = self.client.get(reverse("treasury:fx_settings", args=[self.company.pk]))
+        self.assertEqual(response.status_code, 403)
 
     def test_viewer_can_read_but_cannot_create_or_post(self):
         self.client.force_login(self.viewer)
