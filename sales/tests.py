@@ -599,6 +599,13 @@ class InvoicePrintAccessTests(TestCase):
         )
         self.user = get_user_model().objects.create_user(username="invoice-print-user", password="not-used-test-password")
 
+    def test_invoice_accounting_settings_requires_login(self):
+        response = self.client.get(
+            f"/companies/{self.company.pk}/sales/accounting-settings/"
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login/", response.url)
+
     def test_company_member_can_open_print_document_with_invoice_totals(self):
         CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
         self.client.force_login(self.user)

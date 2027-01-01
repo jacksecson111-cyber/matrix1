@@ -290,6 +290,7 @@ def tax_code_list(request, company_id):
     })
 
 
+@login_required
 def invoice_accounting_settings(request, company_id):
     company, can_edit = _scope(request, company_id)
     if not can_edit:
