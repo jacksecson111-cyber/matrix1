@@ -114,6 +114,9 @@ class InvoiceLine(models.Model):
     quantity = models.DecimalField(max_digits=20, decimal_places=4)
     unit_price = models.DecimalField(max_digits=24, decimal_places=4)
     discount_amount = models.DecimalField(max_digits=24, decimal_places=4, default=0)
+    tax_code = models.ForeignKey("sales.TaxCode", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_lines")
+    tax_code_name = models.CharField(max_length=160, blank=True)
+    tax_inclusive = models.BooleanField(default=False)
     tax_rate = models.DecimalField(max_digits=9, decimal_places=4, default=0)
     tax_recoverable = models.BooleanField(default=False)
     tax_amount = models.DecimalField(max_digits=24, decimal_places=4, default=0)
@@ -140,6 +143,18 @@ class InvoiceLine(models.Model):
                 raise ValidationError("يمكن ربط بند الفاتورة بصنف مخزني متتبع فقط.")
             if not self.item.is_active or not self.warehouse.is_active:
                 raise ValidationError("الصنف أو المستودع غير نشط.")
+        if self.tax_code_id:
+            tax_code = self.tax_code
+            if tax_code.company_id != self.invoice.company_id or not tax_code.is_active:
+                raise ValidationError({"tax_code": "رمز الضريبة غير نشط أو لا يتبع الشركة."})
+            if tax_code.country_code != self.invoice.company.country:
+                raise ValidationError({"tax_code": "رمز الضريبة لا يطابق بلد الشركة."})
+            if not tax_code.effective_from <= self.invoice.issue_date or (tax_code.effective_to and self.invoice.issue_date > tax_code.effective_to):
+                raise ValidationError({"tax_code": "رمز الضريبة غير ساري بتاريخ الفاتورة."})
+            self.tax_code_name = tax_code.name
+            self.tax_rate = tax_code.rate
+            self.tax_inclusive = tax_code.tax_inclusive
+            self.tax_recoverable = tax_code.recoverable if self.invoice.kind == Invoice.Kind.PURCHASE else False
         if self.discount_amount > self.quantity * self.unit_price:
             raise ValidationError({"discount_amount": "الخصم يتجاوز قيمة السطر."})
         if self.tax_rate > 100:
@@ -154,8 +169,12 @@ class InvoiceLine(models.Model):
         tax_rate = Decimal(str(self.tax_rate or 0))
         gross = (quantity * unit_price).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
         taxable = gross - discount
-        self.tax_amount = (taxable * tax_rate / Decimal("100")).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
-        self.line_total = taxable + self.tax_amount
+        if self.tax_inclusive:
+            self.tax_amount = (taxable * tax_rate / (Decimal("100") + tax_rate)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP) if tax_rate else Decimal("0.0000")
+            self.line_total = taxable
+        else:
+            self.tax_amount = (taxable * tax_rate / Decimal("100")).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+            self.line_total = taxable + self.tax_amount
         self.full_clean()
         super().save(*args, **kwargs)
         self.invoice.recalculate_totals()
@@ -289,6 +308,46 @@ class InvoiceAccountingProfile(models.Model):
 
     def __str__(self):
         return f"إعدادات ترحيل الفواتير — {self.company.name}"
+
+
+
+class TaxCode(models.Model):
+    """Company- and country-specific tax rule; invoice lines retain immutable snapshots."""
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="tax_codes")
+    country_code = models.CharField(max_length=2)
+    code = models.CharField(max_length=40)
+    name = models.CharField(max_length=160)
+    rate = models.DecimalField(max_digits=9, decimal_places=4, default=0)
+    effective_from = models.DateField()
+    effective_to = models.DateField(null=True, blank=True)
+    tax_inclusive = models.BooleanField(default=False)
+    recoverable = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["code", "-effective_from"]
+        constraints = [
+            models.UniqueConstraint(fields=["company", "code", "effective_from"], name="unique_company_tax_code_effective_date"),
+            models.CheckConstraint(condition=Q(rate__gte=0) & Q(rate__lte=100), name="tax_code_rate_between_zero_and_hundred"),
+        ]
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.company_id and self.country_code != self.company.country:
+            errors["country_code"] = "بلد رمز الضريبة يجب أن يطابق بلد الشركة."
+        if self.effective_to and self.effective_to < self.effective_from:
+            errors["effective_to"] = "تاريخ انتهاء الضريبة يسبق تاريخ بدايتها."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.code} — {self.name} ({self.rate}%)"
 
 
 class DraftNote(models.Model):
