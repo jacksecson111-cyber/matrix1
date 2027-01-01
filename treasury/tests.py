@@ -8,7 +8,7 @@ from django.urls import reverse
 
 from core.models import Company, CompanyMembership
 from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry
-from currencies.models import Currency, CompanyCurrency
+from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from parties.models import Party
 from treasury.models import TreasuryAccount, CashTransaction
 from treasury.services import post_cash_transaction
@@ -96,22 +96,41 @@ class TreasuryWorkflowTests(TestCase):
                 description="Invalid cross-company movement", created_by=self.owner,
             )
 
-    def test_cross_currency_transfer_is_rejected_until_fx_accounting_is_configured(self):
-        from treasury.models import TreasuryTransfer
-        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+    def test_cross_currency_transfer_uses_company_rates_and_posts_balanced_fx_entry(self):
+        from treasury.models import TreasuryTransfer, TreasuryAccountingProfile
+        from treasury.services import post_treasury_transfer
+        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar", decimal_places=2)
         CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
         usd_gl = Account.objects.create(company=self.company, code="1015", name="USD Bank", account_type="asset")
+        gain = Account.objects.create(company=self.company, code="4900", name="FX Gain", account_type="revenue")
+        loss = Account.objects.create(company=self.company, code="5900", name="FX Loss", account_type="expense")
         usd_bank = TreasuryAccount.objects.create(
             company=self.company, name="USD Bank", kind=TreasuryAccount.Kind.BANK,
             gl_account=usd_gl, currency=usd,
         )
-        with self.assertRaises(ValidationError):
-            TreasuryTransfer.objects.create(
-                company=self.company, source_account=self.treasury, destination_account=usd_bank,
-                transfer_date=date(2026, 1, 15), amount=Decimal("100"),
-                description="Cross-currency transfer must wait for FX controls", created_by=self.owner,
-            )
-        self.assertFalse(TreasuryTransfer.objects.filter(company=self.company).exists())
+        ExchangeRate.objects.create(
+            company=self.company, from_currency=usd, to_currency=self.eur,
+            rate=Decimal("0.9000000000"), effective_date=date(2026, 1, 1),
+        )
+        TreasuryAccountingProfile.objects.create(
+            company=self.company, fx_gain_account=gain, fx_loss_account=loss,
+        )
+        transfer = TreasuryTransfer.objects.create(
+            company=self.company, source_account=self.treasury, destination_account=usd_bank,
+            transfer_date=date(2026, 1, 15), amount=Decimal("100"),
+            description="EUR to USD transfer", created_by=self.owner,
+        )
+        entry = post_treasury_transfer(transfer.pk, self.owner)
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.destination_amount, Decimal("111.11"))
+        self.assertEqual(transfer.source_exchange_rate, Decimal("1"))
+        self.assertEqual(transfer.destination_exchange_rate, Decimal("0.9000000000"))
+        self.assertEqual(entry.lines.get(account=usd_gl).debit, Decimal("111.11"))
+        self.assertEqual(entry.lines.get(account=loss).debit, Decimal("0.0010"))
+        self.assertEqual(
+            sum((line.base_debit for line in entry.lines.all()), Decimal("0")),
+            sum((line.base_credit for line in entry.lines.all()), Decimal("0")),
+        )
 
     def test_viewer_can_read_but_cannot_create_or_post(self):
         self.client.force_login(self.viewer)
@@ -171,7 +190,7 @@ class TreasuryWorkflowTests(TestCase):
         self.assertEqual(balances["Main Cash"], Decimal("-40.0000"))
         self.assertEqual(balances["Main Bank"], Decimal("40.0000"))
 
-    def test_internal_transfer_rejects_different_currencies(self):
+    def test_cross_currency_transfer_can_be_saved_as_draft_without_posting(self):
         from treasury.models import TreasuryTransfer
         usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
         CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
@@ -180,12 +199,13 @@ class TreasuryWorkflowTests(TestCase):
             company=self.company, name="USD Bank", kind=TreasuryAccount.Kind.BANK,
             gl_account=usd_gl, currency=usd, bank_name="USD Bank",
         )
-        with self.assertRaises(ValidationError):
-            TreasuryTransfer.objects.create(
-                company=self.company, source_account=self.treasury, destination_account=usd_account,
-                transfer_date=date(2026, 1, 16), amount=Decimal("10"),
-                description="Invalid cross-currency transfer", created_by=self.owner,
-            )
+        transfer = TreasuryTransfer.objects.create(
+            company=self.company, source_account=self.treasury, destination_account=usd_account,
+            transfer_date=date(2026, 1, 16), amount=Decimal("10"),
+            description="Cross-currency draft", created_by=self.owner,
+        )
+        self.assertEqual(transfer.status, TreasuryTransfer.Status.DRAFT)
+        self.assertIsNone(transfer.destination_amount)
 
 
     def test_treasury_exports_include_internal_transfers(self):
