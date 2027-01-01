@@ -58,6 +58,16 @@ def post_stock_movement(*, movement_id, user):
         raise ValidationError("المستودع أو الصنف غير نشط.")
     if not item.track_stock or item.kind != Item.Kind.PRODUCT:
         raise ValidationError("هذا الصنف لا يتتبع المخزون.")
+    if not movement.currency.is_active:
+        raise ValidationError("عملة حركة المخزون غير نشطة.")
+    if movement.currency.code != movement.company.base_currency:
+        from currencies.models import CompanyCurrency
+        if not CompanyCurrency.objects.filter(
+            company_id=movement.company_id,
+            currency_id=movement.currency_id,
+            is_enabled=True,
+        ).exists():
+            raise ValidationError("عملة حركة المخزون غير مفعلة لهذه الشركة.")
 
     balance, _ = StockBalance.objects.select_for_update().get_or_create(
         company=movement.company, warehouse=warehouse, item=item,
