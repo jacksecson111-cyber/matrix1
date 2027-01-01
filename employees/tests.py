@@ -111,13 +111,41 @@ class EmployeeAttendanceTests(TestCase):
             "hire_date": "2026-03-01", "status": "active",
         })
         self.assertEqual(response.status_code, 302)
-        self.assertTrue(Employee.objects.filter(company=self.company, employee_number="EMP-002").exists())
+        created = Employee.objects.get(company=self.company, employee_number="EMP-002")
+        self.assertTrue(AuditLog.objects.filter(company=self.company, entity_type="Employee", object_id=str(created.pk), action=AuditLog.Action.CREATE).exists())
         excel = self.client.get(reverse("employees:export", args=[self.company.pk, "excel"]))
         word = self.client.get(reverse("employees:export", args=[self.company.pk, "word"]))
         self.assertEqual(excel.status_code, 200)
         self.assertTrue(excel["Content-Type"].startswith("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
         self.assertEqual(word.status_code, 200)
         self.assertTrue(word["Content-Type"].startswith("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+
+    def test_monthly_attendance_grid_is_company_scoped_and_shows_days(self):
+        record = self.make_attendance()
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("employees:attendance_monthly", args=[self.company.pk]), {
+            "year": "2026", "month": "12",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["days"][-1], 31)
+        self.assertEqual(response.context["rows"][0]["cells"][29]["record"].pk, record.pk)
+        invalid = self.client.get(reverse("employees:attendance_monthly", args=[self.company.pk]), {"month": "13"})
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_owner_can_save_attendance_as_draft_then_confirm(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse("employees:attendance_create", args=[self.company.pk]), {
+            "employee": self.employee.pk, "work_date": "2026-12-31",
+            "attendance_status": "present", "clock_in": "08:30", "clock_out": "16:30",
+            "notes": "Shift",
+        })
+        self.assertEqual(response.status_code, 302)
+        record = AttendanceRecord.objects.get(employee=self.employee, work_date=date(2026, 12, 31))
+        self.assertEqual(record.record_status, AttendanceRecord.RecordStatus.DRAFT)
+        confirm = self.client.post(reverse("employees:attendance_confirm", args=[self.company.pk, record.pk]))
+        self.assertEqual(confirm.status_code, 302)
+        record.refresh_from_db()
+        self.assertEqual(record.record_status, AttendanceRecord.RecordStatus.CONFIRMED)
 
     def test_viewer_cannot_confirm_attendance(self):
         record = self.make_attendance()
