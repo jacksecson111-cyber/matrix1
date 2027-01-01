@@ -15,6 +15,7 @@ urlpatterns = [
     path("parties/<int:party_id>/statement/word/", views.party_statement_export_word, name="party_statement_export_word"),
     path("notes/<int:note_id>/", views.draft_note_detail, name="draft_note_detail"),
     path("new/", views.invoice_create, name="invoice_create"),
+    path("tax-codes/", views.tax_code_list, name="tax_code_list"),
     path("accounting-settings/", views.invoice_accounting_settings, name="invoice_accounting_settings"),
     path("<int:invoice_id>/print/", views.invoice_print, name="invoice_print"),
     path("<int:invoice_id>/word/", views.invoice_export_single_word, name="invoice_export_single_word"),
