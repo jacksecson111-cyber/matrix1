@@ -136,6 +136,17 @@ class InventoryWorkflowTests(TestCase):
         self.assertEqual(balance.inventory_value, Decimal("18.40"))
 
 
+
+    def test_inactive_currency_cannot_be_used_for_new_stock_draft(self):
+        inactive = Currency.objects.create(code="GBP", name_ar="جنيه", name_en="Pound", is_active=False)
+        with self.assertRaises(ValidationError):
+            StockMovement.objects.create(
+                company=self.company, warehouse=self.warehouse, item=self.item,
+                movement_date=date(2026, 1, 15), direction=StockMovement.Direction.IN,
+                quantity=Decimal("1"), unit_cost=Decimal("10"), currency=inactive,
+                created_by=self.owner,
+            )
+
     def test_posting_rejects_currency_disabled_after_draft_creation(self):
         usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
         company_currency = CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
