@@ -123,11 +123,19 @@ class BankStatementLine(models.Model):
                 errors["matched_transfer"] = "لا يمكن مطابقة التحويل نفسه أكثر من مرة لحساب الخزينة ذاته."
             if transfer.company_id != self.statement.company_id:
                 errors["matched_transfer"] = "التحويل لا يتبع الشركة نفسها."
-            expected = transfer.amount if transfer.destination_account_id == self.statement.treasury_account_id else -transfer.amount
+            is_destination = transfer.destination_account_id == self.statement.treasury_account_id
+            expected = transfer.destination_amount if is_destination else -transfer.amount
+            expected_currency_id = transfer.destination_account.currency_id if is_destination else transfer.source_account.currency_id
             if self.statement.treasury_account_id not in (transfer.source_account_id, transfer.destination_account_id):
                 errors["matched_transfer"] = "التحويل لا يتضمن حساب الخزينة المحدد."
-            elif transfer.status != TreasuryTransfer.Status.POSTED or self.amount != expected or not self.statement.period_start <= transfer.transfer_date <= self.statement.period_end or transfer.source_account.currency_id != self.statement.currency_id:
-                errors["matched_transfer"] = "يجب أن يطابق التحويل المرحّل مبلغ واتجاه سطر الكشف."
+            elif (
+                transfer.status != TreasuryTransfer.Status.POSTED
+                or expected is None
+                or self.amount != expected
+                or not self.statement.period_start <= transfer.transfer_date <= self.statement.period_end
+                or expected_currency_id != self.statement.currency_id
+            ):
+                errors["matched_transfer"] = "يجب أن يطابق التحويل المرحّل مبلغ واتجاه وعملة سطر الكشف."
         if self.statement_id and self.statement.status != BankStatement.Status.DRAFT:
             errors["statement"] = "لا يمكن تعديل سطور كشف تمت مطابقته."
         if self.status == self.Status.UNMATCHED and (self.matched_transaction_id or self.matched_transfer_id or self.ignore_reason.strip()):
