@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.models import Company, CompanyMembership
+from audit.models import AuditLog
 from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from inventory.models import Item, Warehouse, StockBalance, StockMovement
 from inventory.services import post_stock_movement
@@ -42,6 +43,31 @@ class InventoryWorkflowTests(TestCase):
         self.assertEqual(movement.status, StockMovement.Status.POSTED)
         self.assertEqual(StockBalance.objects.get(company=self.company, warehouse=self.warehouse, item=self.item).quantity, Decimal("10"))
         self.assertEqual(post_stock_movement(movement_id=movement.pk, user=self.owner).pk, movement.pk)
+
+    def test_posting_stock_movement_writes_one_immutable_audit_record(self):
+        movement = self.make_movement()
+        post_stock_movement(movement_id=movement.pk, user=self.owner)
+        post_stock_movement(movement_id=movement.pk, user=self.owner)
+        logs = AuditLog.objects.filter(
+            company=self.company, entity_type="StockMovement",
+            object_id=str(movement.pk), action=AuditLog.Action.POST,
+        )
+        self.assertEqual(logs.count(), 1)
+        log = logs.get()
+        self.assertEqual(log.user, self.owner)
+        self.assertEqual(log.changes["valuation_total"], "20.0000")
+        self.assertEqual(log.changes["balance_quantity"], "10.0000")
+
+    def test_posting_rejects_invalid_movement_direction_even_if_database_was_bypassed(self):
+        movement = self.make_movement()
+        StockMovement.objects.filter(pk=movement.pk).update(direction="invalid")
+        with self.assertRaises(ValidationError):
+            post_stock_movement(movement_id=movement.pk, user=self.owner)
+        self.assertFalse(StockBalance.objects.filter(company=self.company).exists())
+        self.assertFalse(AuditLog.objects.filter(
+            company=self.company, entity_type="StockMovement",
+            object_id=str(movement.pk),
+        ).exists())
 
     def test_stock_issue_cannot_exceed_available_quantity(self):
         movement = self.make_movement(direction=StockMovement.Direction.OUT, quantity="1")
