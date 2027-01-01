@@ -15,7 +15,7 @@ from core.models import Company, CompanyMembership, Branch
 from accounting.models import Account
 from currencies.models import Currency, CompanyCurrency
 from parties.models import Party
-from .models import TreasuryAccount, CashTransaction, TreasuryTransfer, BankStatement, BankStatementLine
+from .models import TreasuryAccount, CashTransaction, TreasuryTransfer, TreasuryAccountingProfile, BankStatement, BankStatementLine
 from .services import post_cash_transaction, post_treasury_transfer
 
 
@@ -34,6 +34,34 @@ def _scope(request, company_id):
 
 def _can_edit(request, membership):
     return request.user.is_superuser or (membership is not None and membership.role in EDITOR_ROLES)
+
+
+@login_required
+def treasury_fx_settings(request, company_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية تعديل إعدادات الخزينة غير متاحة.")
+    gain_accounts = Account.objects.filter(company=company, account_type="revenue", is_active=True, is_group=False, allow_entries=True).order_by("code")
+    loss_accounts = Account.objects.filter(company=company, account_type="expense", is_active=True, is_group=False, allow_entries=True).order_by("code")
+    profile = TreasuryAccountingProfile.objects.filter(company=company).first()
+    if request.method == "POST":
+        try:
+            gain = get_object_or_404(gain_accounts, pk=request.POST.get("fx_gain_account"))
+            loss = get_object_or_404(loss_accounts, pk=request.POST.get("fx_loss_account"))
+            if profile is None:
+                profile = TreasuryAccountingProfile(company=company, fx_gain_account=gain, fx_loss_account=loss)
+            else:
+                profile.fx_gain_account = gain
+                profile.fx_loss_account = loss
+            profile.save()
+            messages.success(request, "تم حفظ حسابات فروق صرف الخزينة.")
+            return redirect("treasury:home", company_id=company.pk)
+        except (ValidationError, IntegrityError) as exc:
+            messages.error(request, str(exc))
+    return render(request, "treasury/fx_settings.html", {
+        "company": company, "profile": profile, "gain_accounts": gain_accounts,
+        "loss_accounts": loss_accounts,
+    })
 
 
 @login_required
