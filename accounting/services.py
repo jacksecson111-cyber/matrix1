@@ -94,6 +94,10 @@ def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, 
 @transaction.atomic
 def post_journal_entry(entry_id, user):
     entry = JournalEntry.objects.select_for_update().select_related("company", "fiscal_year", "period").get(pk=entry_id)
+    period = AccountingPeriod.objects.select_for_update().get(pk=entry.period_id)
+    year = FiscalYear.objects.select_for_update().get(pk=entry.fiscal_year_id)
+    entry.period = period
+    entry.fiscal_year = year
     _assert_open(entry)
     lines = list(entry.lines.select_related("account", "currency").order_by("pk"))
     if len(lines) < 2:
@@ -108,7 +112,6 @@ def post_journal_entry(entry_id, user):
     credit = sum((line.base_credit for line in lines), Decimal("0"))
     if debit <= 0 or debit != credit:
         raise ValidationError(f"القيد غير متوازن: المدين {debit} والدائن {credit}.")
-    FiscalYear.objects.select_for_update().get(pk=entry.fiscal_year_id)
     number = JournalEntry.objects.filter(company=entry.company, fiscal_year=entry.fiscal_year, entry_number__isnull=False).aggregate(v=Max("entry_number"))["v"] or 0
     entry.entry_number = number + 1
     entry.status = JournalEntry.Status.POSTED
@@ -181,12 +184,13 @@ def reopen_accounting_period(period_id, user):
 def close_fiscal_year(year_id, retained_earnings_account_id, user):
     from django.db.models import Sum
     from .models import Account
+    year = FiscalYear.objects.select_related("company").get(pk=year_id)
+    periods = list(
+        AccountingPeriod.objects.select_for_update().filter(fiscal_year_id=year_id).order_by("period_number")
+    )
     year = FiscalYear.objects.select_for_update().select_related("company").get(pk=year_id)
     if year.status != FiscalYear.Status.OPEN:
         raise ValidationError("السنة المالية مغلقة بالفعل.")
-    periods = list(
-        AccountingPeriod.objects.select_for_update().filter(fiscal_year=year).order_by("period_number")
-    )
     if not periods:
         raise ValidationError("لا يمكن إقفال سنة مالية بلا فترات محاسبية.")
     final_period = periods[-1]

@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q, F
 
 
@@ -159,11 +159,31 @@ class JournalEntry(models.Model):
             raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
-        if self.pk:
-            previous = type(self).objects.filter(pk=self.pk).values_list("status", flat=True).first()
-            if previous == self.Status.POSTED:
-                raise ValidationError("القيد المرحّل غير قابل للتعديل.")
-        super().save(*args, **kwargs)
+        with transaction.atomic():
+            if self.pk:
+                previous = type(self).objects.select_for_update().filter(pk=self.pk).values_list("status", flat=True).first()
+                if previous == self.Status.POSTED:
+                    raise ValidationError("القيد المرحّل غير قابل للتعديل.")
+            if self.period_id and self.fiscal_year_id:
+                period = AccountingPeriod.objects.select_for_update().filter(pk=self.period_id).first()
+                year = FiscalYear.objects.select_for_update().filter(pk=self.fiscal_year_id).first()
+                if period is None or year is None:
+                    raise ValidationError("السنة المالية أو الفترة المحددة غير موجودة.")
+                if year.status != FiscalYear.Status.OPEN or period.status != AccountingPeriod.Status.OPEN:
+                    raise ValidationError("لا يمكن إنشاء أو تعديل قيد في سنة مالية أو فترة مغلقة.")
+                self.period = period
+                self.fiscal_year = year
+            self.full_clean()
+            return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        with transaction.atomic():
+            locked = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if locked is None:
+                return (0, {})
+            if locked.status == self.Status.POSTED:
+                raise ValidationError("القيد المرحّل غير قابل للحذف.")
+            return super().delete(*args, **kwargs)
 
 
 class JournalLine(models.Model):
@@ -187,21 +207,26 @@ class JournalLine(models.Model):
         ]
 
     def save(self, *args, **kwargs):
-        if self.pk:
-            previous = type(self).objects.filter(pk=self.pk).values_list("entry__status", flat=True).first()
-            if previous == JournalEntry.Status.POSTED:
+        with transaction.atomic():
+            if not self.entry_id:
+                raise ValidationError("سطر القيد يجب أن يرتبط بقيد يومية.")
+            entry = JournalEntry.objects.select_for_update().get(pk=self.entry_id)
+            if entry.status == JournalEntry.Status.POSTED:
                 raise ValidationError("تفاصيل القيد المرحّل غير قابلة للتعديل.")
-        if self.entry_id:
-            current_status = JournalEntry.objects.filter(pk=self.entry_id).values_list("status", flat=True).first()
-            if current_status == JournalEntry.Status.POSTED:
-                raise ValidationError("لا يمكن إضافة تفاصيل إلى قيد مرحّل.")
-        super().save(*args, **kwargs)
+            period = AccountingPeriod.objects.select_for_update().get(pk=entry.period_id)
+            year = FiscalYear.objects.select_for_update().get(pk=entry.fiscal_year_id)
+            if period.status != AccountingPeriod.Status.OPEN or year.status != FiscalYear.Status.OPEN:
+                raise ValidationError("لا يمكن إضافة أو تعديل سطر في قيد تابع لفترة أو سنة مغلقة.")
+            self.entry = entry
+            self.full_clean()
+            return super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        current_status = JournalEntry.objects.filter(pk=self.entry_id).values_list("status", flat=True).first()
-        if current_status == JournalEntry.Status.POSTED:
-            raise ValidationError("لا يمكن حذف تفاصيل قيد مرحّل.")
-        return super().delete(*args, **kwargs)
+        with transaction.atomic():
+            entry = JournalEntry.objects.select_for_update().get(pk=self.entry_id)
+            if entry.status == JournalEntry.Status.POSTED:
+                raise ValidationError("لا يمكن حذف تفاصيل قيد مرحّل.")
+            return super().delete(*args, **kwargs)
 
     def clean(self):
         super().clean()

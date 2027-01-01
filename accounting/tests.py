@@ -136,7 +136,8 @@ class AccountingIntegrityRegressionTests(TestCase):
             entry_date=date(2026, 1, 10), description="Cross-company attempt",
         )
         with self.assertRaises(ValidationError):
-            entry.full_clean()
+            entry.save()
+        self.assertFalse(JournalEntry.objects.filter(description="Cross-company attempt").exists())
 
     def test_journal_line_rejects_account_from_another_company(self):
         from .models import JournalLine
@@ -150,6 +151,43 @@ class AccountingIntegrityRegressionTests(TestCase):
         )
         with self.assertRaises(ValidationError):
             line.full_clean()
+
+    def test_journal_entry_save_rejects_a_closed_period(self):
+        self.period_a.status = AccountingPeriod.Status.CLOSED
+        self.period_a.save(update_fields=["status", "updated_at"])
+        entry = JournalEntry(
+            company=self.company_a, fiscal_year=self.year_a, period=self.period_a,
+            entry_date=date(2026, 1, 10), description="Late draft",
+        )
+        with self.assertRaises(ValidationError):
+            entry.save()
+        self.assertFalse(JournalEntry.objects.filter(description="Late draft").exists())
+
+    def test_journal_line_save_rejects_a_closed_period(self):
+        from .models import JournalLine
+        entry = JournalEntry.objects.create(
+            company=self.company_a, fiscal_year=self.year_a, period=self.period_a,
+            entry_date=date(2026, 1, 10), description="Draft before close",
+        )
+        self.period_a.status = AccountingPeriod.Status.CLOSED
+        self.period_a.save(update_fields=["status", "updated_at"])
+        line = JournalLine(
+            entry=entry, account=self.account_a,
+            debit=Decimal("10.00"), base_debit=Decimal("10.00"),
+        )
+        with self.assertRaises(ValidationError):
+            line.save()
+        self.assertFalse(JournalLine.objects.filter(entry=entry).exists())
+
+    def test_posted_journal_entry_cannot_be_deleted(self):
+        entry = JournalEntry.objects.create(
+            company=self.company_a, fiscal_year=self.year_a, period=self.period_a,
+            entry_date=date(2026, 1, 10), description="Posted",
+            status=JournalEntry.Status.POSTED, entry_number=1,
+        )
+        with self.assertRaises(ValidationError):
+            entry.delete()
+        self.assertTrue(JournalEntry.objects.filter(pk=entry.pk).exists())
 
     def test_posted_journal_entry_cannot_be_updated(self):
         entry = JournalEntry.objects.create(
