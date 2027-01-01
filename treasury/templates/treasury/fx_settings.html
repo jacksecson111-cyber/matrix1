@@ -1,0 +1,15 @@
+{% extends "dashboard/base.html" %}
+{% block title %}إعدادات فروق الصرف · FINORA{% endblock %}
+{% block content %}
+<div class="page-head"><div><h1>إعدادات فروق صرف الخزينة</h1><p class="muted">{{ company.name }} · إعداد مستقل لهذه الشركة فقط</p></div></div>
+<div class="card">
+<p>تُستخدم هذه الحسابات فقط عندما ينتج عن تحويل عملات الخزينة فرق بعد التقريب إلى دقة العملة الأساسية. يجب أن يكون حساب الأرباح من نوع الإيرادات وحساب الخسائر من نوع المصروفات، وأن يكون كلاهما نشطاً ويقبل القيود.</p>
+<form method="post">{% csrf_token %}
+<div class="form-grid">
+<div><label>حساب أرباح فروق الصرف</label><select name="fx_gain_account" required><option value="">اختر حساب الإيرادات</option>{% for account in gain_accounts %}<option value="{{ account.id }}" {% if profile and profile.fx_gain_account_id == account.id %}selected{% endif %}>{{ account.code }} — {{ account.name }}</option>{% endfor %}</select></div>
+<div><label>حساب خسائر فروق الصرف</label><select name="fx_loss_account" required><option value="">اختر حساب المصروفات</option>{% for account in loss_accounts %}<option value="{{ account.id }}" {% if profile and profile.fx_loss_account_id == account.id %}selected{% endif %}>{{ account.code }} — {{ account.name }}</option>{% endfor %}</select></div>
+</div>
+<div class="actions"><button type="submit">حفظ الإعدادات</button><a class="btn secondary" href="{% url 'treasury:home' company.id %}">إلغاء</a></div>
+</form>
+</div>
+{% endblock %}
