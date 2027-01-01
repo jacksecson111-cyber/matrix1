@@ -6,7 +6,7 @@ from django.urls import reverse
 
 from audit.models import AuditLog
 from core.models import Company, CompanyMembership, Branch
-from employees.models import Employee, AttendanceRecord
+from employees.models import Employee, AttendanceRecord, WorkShift
 from employees.services import confirm_attendance
 
 
@@ -21,9 +21,10 @@ class EmployeeAttendanceTests(TestCase):
         CompanyMembership.objects.create(company=self.company, user=self.owner, role=CompanyMembership.OWNER)
         CompanyMembership.objects.create(company=self.company, user=self.viewer, role=CompanyMembership.VIEWER)
         self.branch = Branch.objects.create(company=self.company, code="PAR", name="Paris")
+        self.shift = WorkShift.objects.create(company=self.company, name="Morning", start_time=time(9, 0), end_time=time(17, 0), grace_minutes=10, break_minutes=30)
         self.employee = Employee.objects.create(
             company=self.company, branch=self.branch, employee_number="EMP-001",
-            full_name="Test Employee", job_title="Accountant", hire_date=date(2026, 1, 1),
+            full_name="Test Employee", job_title="Accountant", hire_date=date(2026, 1, 1), shift=self.shift,
         )
 
     def make_attendance(self, **kwargs):
@@ -33,6 +34,11 @@ class EmployeeAttendanceTests(TestCase):
             "attendance_status": AttendanceRecord.AttendanceStatus.PRESENT,
             "clock_in": time(9, 0), "clock_out": time(17, 0),
             "created_by": self.owner,
+            "shift_name_snapshot": self.shift.name,
+            "scheduled_start_snapshot": self.shift.start_time,
+            "scheduled_end_snapshot": self.shift.end_time,
+            "grace_minutes_snapshot": self.shift.grace_minutes,
+            "break_minutes_snapshot": self.shift.break_minutes,
         }
         values.update(kwargs)
         return AttendanceRecord.objects.create(**values)
@@ -154,3 +160,37 @@ class EmployeeAttendanceTests(TestCase):
         self.assertEqual(response.status_code, 403)
         record.refresh_from_db()
         self.assertEqual(record.record_status, AttendanceRecord.RecordStatus.DRAFT)
+
+
+class WorkShiftTests(EmployeeAttendanceTests):
+    def test_shift_is_company_scoped(self):
+        with self.assertRaises(ValidationError):
+            Employee.objects.create(company=self.other_company, employee_number="EMP-X", full_name="Foreign", hire_date=date(2026, 1, 1), shift=self.shift)
+
+    def test_shift_rejects_end_before_start(self):
+        with self.assertRaises(ValidationError):
+            WorkShift.objects.create(company=self.company, name="Invalid", start_time=time(18, 0), end_time=time(9, 0))
+
+    def test_confirm_calculates_lateness_and_overtime(self):
+        record = self.make_attendance(clock_in=time(9, 20), clock_out=time(17, 45))
+        confirm_attendance(record_id=record.pk, company=self.company, user=self.owner)
+        record.refresh_from_db()
+        self.assertEqual(record.late_minutes, 10)
+        self.assertEqual(record.overtime_minutes, 45)
+
+    def test_employee_creation_can_assign_shift(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse("employees:employee_create", args=[self.company.pk]), {"employee_number": "EMP-NEW", "full_name": "Shifted Employee", "hire_date": "2026-03-01", "shift": self.shift.pk})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Employee.objects.get(company=self.company, employee_number="EMP-NEW").shift, self.shift)
+
+    def test_owner_can_create_shift(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(reverse("employees:shift_create", args=[self.company.pk]), {"name": "Evening", "start_time": "10:00", "end_time": "18:00", "grace_minutes": "5", "break_minutes": "45"})
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(WorkShift.objects.filter(company=self.company, name="Evening").exists())
+
+    def test_viewer_cannot_create_shift(self):
+        self.client.force_login(self.viewer)
+        response = self.client.post(reverse("employees:shift_create", args=[self.company.pk]), {"name": "Forbidden", "start_time": "10:00", "end_time": "18:00"})
+        self.assertEqual(response.status_code, 403)

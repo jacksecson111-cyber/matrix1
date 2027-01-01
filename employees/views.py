@@ -12,7 +12,7 @@ from django.utils.dateparse import parse_date, parse_time
 
 from core.models import Company, CompanyMembership, Branch
 from audit.models import AuditLog
-from .models import Employee, AttendanceRecord
+from .models import Employee, AttendanceRecord, WorkShift
 from .services import confirm_attendance
 
 EDITOR_ROLES = {CompanyMembership.OWNER, CompanyMembership.ADMIN, CompanyMembership.ACCOUNTANT}
@@ -53,6 +53,7 @@ def employee_create(request, company_id):
     if not _can_edit(request, membership):
         return HttpResponseForbidden("صلاحية العرض فقط.")
     branches = Branch.objects.filter(company=company, is_active=True)
+    shifts = WorkShift.objects.filter(company=company, is_active=True)
     if request.method == "POST":
         try:
             employee = Employee(
@@ -65,6 +66,7 @@ def employee_create(request, company_id):
                 phone=request.POST.get("phone", "").strip(),
                 hire_date=parse_date(request.POST.get("hire_date", "")),
                 status=request.POST.get("status", Employee.Status.ACTIVE),
+                shift=shifts.filter(pk=request.POST.get("shift")).first() if request.POST.get("shift") else None,
             )
             if not employee.hire_date:
                 raise ValidationError("أدخل تاريخ تعيين صحيحاً.")
@@ -86,7 +88,7 @@ def employee_create(request, company_id):
             return redirect("employees:home", company_id=company.pk)
         except (ValidationError, IntegrityError, ValueError) as exc:
             messages.error(request, str(exc))
-    return render(request, "employees/employee_form.html", {"company": company, "branches": branches})
+    return render(request, "employees/employee_form.html", {"company": company, "branches": branches, "shifts": shifts})
 
 
 @login_required
@@ -100,15 +102,21 @@ def attendance_create(request, company_id):
             work_date = parse_date(request.POST.get("work_date", ""))
             if not work_date:
                 raise ValidationError("أدخل تاريخ دوام صحيحاً.")
+            employee = get_object_or_404(employees, pk=request.POST.get("employee"))
             record = AttendanceRecord(
                 company=company,
-                employee=get_object_or_404(employees, pk=request.POST.get("employee")),
+                employee=employee,
                 work_date=work_date,
                 attendance_status=request.POST.get("attendance_status", ""),
                 clock_in=parse_time(request.POST.get("clock_in", "")) if request.POST.get("clock_in") else None,
                 clock_out=parse_time(request.POST.get("clock_out", "")) if request.POST.get("clock_out") else None,
                 notes=request.POST.get("notes", "").strip(),
                 created_by=request.user,
+                shift_name_snapshot=employee.shift.name if employee.shift_id else "",
+                scheduled_start_snapshot=employee.shift.start_time if employee.shift_id else None,
+                scheduled_end_snapshot=employee.shift.end_time if employee.shift_id else None,
+                grace_minutes_snapshot=employee.shift.grace_minutes if employee.shift_id else 0,
+                break_minutes_snapshot=employee.shift.break_minutes if employee.shift_id else 0,
             )
             record.save()
             messages.success(request, "تم حفظ سجل الحضور كمسودة؛ لن يعتمد قبل تنفيذ الاعتماد.")
@@ -183,9 +191,9 @@ def export(request, company_id, file_type):
             sheet.append([row.employee_number, row.full_name, row.job_title, row.branch.name if row.branch else "", row.phone, row.email, row.hire_date.isoformat(), row.get_status_display()])
         log = workbook.create_sheet("الحضور")
         log.sheet_view.rightToLeft = True
-        log.append(["التاريخ", "رقم الموظف", "الموظف", "الحالة", "الحضور", "الانصراف", "حالة السجل"])
+        log.append(["التاريخ", "رقم الموظف", "الموظف", "المناوبة", "الحالة", "الحضور", "الانصراف", "التأخير بالدقائق", "الإضافي بالدقائق", "حالة السجل"])
         for row in attendance:
-            log.append([row.work_date.isoformat(), row.employee.employee_number, row.employee.full_name, row.get_attendance_status_display(), row.clock_in.isoformat() if row.clock_in else "", row.clock_out.isoformat() if row.clock_out else "", row.get_record_status_display()])
+            log.append([row.work_date.isoformat(), row.employee.employee_number, row.employee.full_name, row.shift_name_snapshot, row.get_attendance_status_display(), row.clock_in.isoformat() if row.clock_in else "", row.clock_out.isoformat() if row.clock_out else "", row.late_minutes, row.overtime_minutes, row.get_record_status_display()])
         output = BytesIO()
         workbook.save(output)
         response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -205,12 +213,12 @@ def export(request, company_id, file_type):
             for cell, value in zip(cells, [row.employee_number, row.full_name, row.job_title, row.branch.name if row.branch else "—", row.get_status_display()]):
                 cell.text = value
         document.add_heading("سجلات الحضور", level=1)
-        table = document.add_table(rows=1, cols=6)
-        for cell, label in zip(table.rows[0].cells, ["التاريخ", "الموظف", "الحالة", "الحضور", "الانصراف", "الاعتماد"]):
+        table = document.add_table(rows=1, cols=8)
+        for cell, label in zip(table.rows[0].cells, ["التاريخ", "الموظف", "المناوبة", "الحالة", "الحضور", "الانصراف", "التأخير", "الإضافي"]):
             cell.text = label
         for row in attendance:
             cells = table.add_row().cells
-            values = [row.work_date.isoformat(), row.employee.full_name, row.get_attendance_status_display(), row.clock_in.isoformat() if row.clock_in else "—", row.clock_out.isoformat() if row.clock_out else "—", row.get_record_status_display()]
+            values = [row.work_date.isoformat(), row.employee.full_name, row.shift_name_snapshot or "—", row.get_attendance_status_display(), row.clock_in.isoformat() if row.clock_in else "—", row.clock_out.isoformat() if row.clock_out else "—", str(row.late_minutes), str(row.overtime_minutes)]
             for cell, value in zip(cells, values):
                 cell.text = value
         output = BytesIO()
@@ -219,3 +227,23 @@ def export(request, company_id, file_type):
         response["Content-Disposition"] = f'attachment; filename="FINORA-employees-attendance-{company.pk}.docx"'
         return response
     return HttpResponse("نوع التصدير غير مدعوم.", status=400)
+
+
+@login_required
+def shift_create(request, company_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية العرض فقط.")
+    if request.method == "POST":
+        try:
+            shift = WorkShift(company=company, name=request.POST.get("name", "").strip(), start_time=parse_time(request.POST.get("start_time", "")), end_time=parse_time(request.POST.get("end_time", "")), grace_minutes=int(request.POST.get("grace_minutes", "0")), break_minutes=int(request.POST.get("break_minutes", "0")))
+            if not shift.start_time or not shift.end_time:
+                raise ValidationError("أدخل وقت بداية ونهاية صحيحين.")
+            with transaction.atomic():
+                shift.save()
+                AuditLog.objects.create(company=company, user=request.user, action=AuditLog.Action.CREATE, entity_type="WorkShift", object_id=str(shift.pk), object_label=shift.name, changes={"name": shift.name, "start_time": shift.start_time.isoformat(), "end_time": shift.end_time.isoformat(), "grace_minutes": shift.grace_minutes, "break_minutes": shift.break_minutes}, reason="إنشاء مناوبة عمل")
+            messages.success(request, "تم حفظ المناوبة.")
+            return redirect("employees:home", company_id=company.pk)
+        except (ValidationError, IntegrityError, ValueError) as exc:
+            messages.error(request, str(exc))
+    return render(request, "employees/shift_form.html", {"company": company})

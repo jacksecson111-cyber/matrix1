@@ -21,6 +21,7 @@ class Employee(models.Model):
     hire_date = models.DateField()
     termination_date = models.DateField(null=True, blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ACTIVE)
+    shift = models.ForeignKey("WorkShift", on_delete=models.PROTECT, null=True, blank=True, related_name="employees")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -38,6 +39,8 @@ class Employee(models.Model):
         super().clean()
         if self.branch_id and self.company_id and self.branch.company_id != self.company_id:
             raise ValidationError({"branch": "يجب أن يتبع الفرع الشركة نفسها."})
+        if self.shift_id and self.company_id and self.shift.company_id != self.company_id:
+            raise ValidationError({"shift": "يجب أن تتبع المناوبة الشركة نفسها."})
         if self.termination_date and self.termination_date < self.hire_date:
             raise ValidationError({"termination_date": "تاريخ انتهاء الخدمة يسبق تاريخ التعيين."})
         if self.termination_date and self.status == self.Status.ACTIVE:
@@ -49,6 +52,33 @@ class Employee(models.Model):
 
     def __str__(self):
         return f"{self.employee_number} — {self.full_name}"
+
+
+class WorkShift(models.Model):
+    company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="work_shifts")
+    name = models.CharField(max_length=120)
+    start_time = models.TimeField()
+    end_time = models.TimeField()
+    grace_minutes = models.PositiveSmallIntegerField(default=0)
+    break_minutes = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [models.UniqueConstraint(fields=["company", "name"], name="work_shift_name_per_company")]
+
+    def clean(self):
+        super().clean()
+        if self.start_time and self.end_time and self.end_time <= self.start_time:
+            raise ValidationError({"end_time": "يجب أن يكون انتهاء المناوبة بعد بدايتها؛ المناوبات العابرة لمنتصف الليل غير مدعومة حالياً."})
+        if self.grace_minutes > 240 or self.break_minutes > 360:
+            raise ValidationError("مدة السماح أو الاستراحة تتجاوز الحد المسموح.")
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
 
 
 class AttendanceRecord(models.Model):
@@ -69,6 +99,13 @@ class AttendanceRecord(models.Model):
     attendance_status = models.CharField(max_length=12, choices=AttendanceStatus.choices)
     clock_in = models.TimeField(null=True, blank=True)
     clock_out = models.TimeField(null=True, blank=True)
+    shift_name_snapshot = models.CharField(max_length=120, blank=True)
+    scheduled_start_snapshot = models.TimeField(null=True, blank=True)
+    scheduled_end_snapshot = models.TimeField(null=True, blank=True)
+    grace_minutes_snapshot = models.PositiveSmallIntegerField(default=0)
+    break_minutes_snapshot = models.PositiveSmallIntegerField(default=0)
+    late_minutes = models.PositiveIntegerField(default=0)
+    overtime_minutes = models.PositiveIntegerField(default=0)
     notes = models.CharField(max_length=500, blank=True)
     record_status = models.CharField(max_length=12, choices=RecordStatus.choices, default=RecordStatus.DRAFT)
     confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="confirmed_attendance_records")
