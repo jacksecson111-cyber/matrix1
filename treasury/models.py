@@ -126,6 +126,34 @@ class CashTransaction(models.Model):
         return f"{self.get_direction_display()} {self.amount} {self.treasury_account.currency.code}"
 
 
+class TreasuryAccountingProfile(models.Model):
+    """Company-scoped FX accounts used by treasury transfers."""
+    company = models.OneToOneField(Company, on_delete=models.PROTECT, related_name="treasury_accounting_profile")
+    fx_gain_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="treasury_fx_gain_profiles")
+    fx_loss_account = models.ForeignKey(Account, on_delete=models.PROTECT, related_name="treasury_fx_loss_profiles")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        for field, expected in (("fx_gain_account", "revenue"), ("fx_loss_account", "expense")):
+            account_id = getattr(self, f"{field}_id")
+            if account_id:
+                account = getattr(self, field)
+                if account.company_id != self.company_id:
+                    errors[field] = "يجب أن يتبع الحساب الشركة نفسها."
+                elif account.account_type != expected or account.is_group or not account.is_active or not account.allow_entries:
+                    errors[field] = "نوع الحساب أو حالته لا يسمح باستخدامه لفروق الصرف."
+        if self.fx_gain_account_id and self.fx_loss_account_id and self.fx_gain_account_id == self.fx_loss_account_id:
+            errors["fx_loss_account"] = "يجب أن يختلف حساب أرباح الصرف عن حساب خسائر الصرف."
+        if errors:
+            raise ValidationError(errors)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+
 class TreasuryTransfer(models.Model):
     class Status(models.TextChoices):
         DRAFT = "draft", "مسودة"
@@ -136,6 +164,9 @@ class TreasuryTransfer(models.Model):
     destination_account = models.ForeignKey(TreasuryAccount, on_delete=models.PROTECT, related_name="incoming_transfers")
     transfer_date = models.DateField()
     amount = models.DecimalField(max_digits=24, decimal_places=4)
+    destination_amount = models.DecimalField(max_digits=24, decimal_places=4, null=True, blank=True)
+    source_exchange_rate = models.DecimalField(max_digits=24, decimal_places=10, null=True, blank=True)
+    destination_exchange_rate = models.DecimalField(max_digits=24, decimal_places=10, null=True, blank=True)
     reference = models.CharField(max_length=100, blank=True)
     description = models.CharField(max_length=255)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
@@ -162,8 +193,6 @@ class TreasuryTransfer(models.Model):
         if self.source_account_id and self.destination_account_id:
             if self.source_account_id == self.destination_account_id:
                 errors["destination_account"] = "يجب أن يختلف حساب الوجهة عن حساب المصدر."
-            elif self.source_account.currency_id != self.destination_account.currency_id:
-                errors["destination_account"] = "التحويل الداخلي يتطلب تطابق العملة بين الحسابين حالياً."
             if not self.source_account.is_active or not self.destination_account.is_active:
                 errors["source_account"] = "يجب أن يكون حسابا التحويل نشطين."
         if errors:
