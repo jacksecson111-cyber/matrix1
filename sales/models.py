@@ -163,6 +163,7 @@ class InvoiceLine(models.Model):
     def save(self, *args, **kwargs):
         if self.invoice_id and Invoice.objects.filter(pk=self.invoice_id).exclude(status=Invoice.Status.DRAFT).exists():
             raise ValidationError("لا يمكن إضافة أو تعديل تفاصيل فاتورة غير مسودة.")
+        self.full_clean()
         quantity = Decimal(str(self.quantity))
         unit_price = Decimal(str(self.unit_price))
         discount = Decimal(str(self.discount_amount or 0))
@@ -175,7 +176,6 @@ class InvoiceLine(models.Model):
         else:
             self.tax_amount = (taxable * tax_rate / Decimal("100")).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
             self.line_total = taxable + self.tax_amount
-        self.full_clean()
         super().save(*args, **kwargs)
         self.invoice.recalculate_totals()
 
