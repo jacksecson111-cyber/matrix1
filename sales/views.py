@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from core.models import Company, CompanyMembership
@@ -199,7 +199,7 @@ def invoice_detail(request, company_id, invoice_id):
         "today": date.today().isoformat(),
         "stock_items": stock_items,
         "warehouses": active_warehouses,
-        "tax_codes": TaxCode.objects.filter(company=company, country_code=company.country, is_active=True, effective_from__lte=invoice.issue_date).filter(__import__("django.db.models", fromlist=["Q"]).Q(effective_to__isnull=True) | __import__("django.db.models", fromlist=["Q"]).Q(effective_to__gte=invoice.issue_date)).order_by("code"),
+        "tax_codes": TaxCode.objects.filter(company=company, country_code=company.country, is_active=True, effective_from__lte=invoice.issue_date).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=invoice.issue_date)).order_by("code"),
         "treasury_accounts": TreasuryAccount.objects.filter(
             company=company, currency=invoice.currency, is_active=True
         ).select_related("currency").order_by("kind", "name"),
