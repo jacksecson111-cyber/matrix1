@@ -135,6 +135,7 @@ class EmployeeAttendanceTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["days"][-1], 31)
         self.assertEqual(response.context["rows"][0]["cells"][29]["record"].pk, record.pk)
+        self.assertContains(response, "إجمالي التأخير")
         invalid = self.client.get(reverse("employees:attendance_monthly", args=[self.company.pk]), {"month": "13"})
         self.assertEqual(invalid.status_code, 400)
 
@@ -194,3 +195,17 @@ class WorkShiftTests(EmployeeAttendanceTests):
         self.client.force_login(self.viewer)
         response = self.client.post(reverse("employees:shift_create", args=[self.company.pk]), {"name": "Forbidden", "start_time": "10:00", "end_time": "18:00"})
         self.assertEqual(response.status_code, 403)
+
+
+class MonthlyAttendanceSummaryTests(EmployeeAttendanceTests):
+    def test_monthly_summary_uses_only_confirmed_metrics(self):
+        confirmed = self.make_attendance(work_date=date(2026, 12, 30), clock_in=time(9, 20), clock_out=time(17, 45))
+        confirm_attendance(record_id=confirmed.pk, company=self.company, user=self.owner)
+        self.make_attendance(work_date=date(2026, 12, 31), clock_in=time(10, 0), clock_out=time(17, 0))
+        self.client.force_login(self.owner)
+        response = self.client.get(reverse("employees:attendance_monthly", args=[self.company.pk]), {"year": "2026", "month": "12"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["confirmed_count"], 1)
+        self.assertEqual(response.context["total_late_minutes"], 10)
+        self.assertEqual(response.context["total_overtime_minutes"], 45)
+        self.assertContains(response, "تأخير 10 د")

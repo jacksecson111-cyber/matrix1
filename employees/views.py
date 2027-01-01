@@ -6,6 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Sum
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date, parse_time
@@ -164,6 +165,8 @@ def attendance_monthly(request, company_id):
         company=company, work_date__year=year, work_date__month=month
     ).select_related("employee")
     lookup = {(row.employee_id, row.work_date.day): row for row in records}
+    confirmed_records = records.filter(record_status=AttendanceRecord.RecordStatus.CONFIRMED)
+    totals = confirmed_records.aggregate(total_late=Sum("late_minutes"), total_overtime=Sum("overtime_minutes"))
     rows = []
     for employee in employees:
         cells = [{"day": day, "record": lookup.get((employee.pk, day))} for day in days]
@@ -171,6 +174,12 @@ def attendance_monthly(request, company_id):
     return render(request, "employees/attendance_monthly.html", {
         "company": company, "year": year, "month": month, "days": days,
         "rows": rows, "can_edit": _can_edit(request, membership),
+        "total_late_minutes": totals["total_late"] or 0,
+        "total_overtime_minutes": totals["total_overtime"] or 0,
+        "confirmed_count": confirmed_records.count(),
+        "present_count": records.filter(attendance_status=AttendanceRecord.AttendanceStatus.PRESENT).count(),
+        "absent_count": records.filter(attendance_status=AttendanceRecord.AttendanceStatus.ABSENT).count(),
+        "leave_count": records.filter(attendance_status=AttendanceRecord.AttendanceStatus.LEAVE).count(),
         "months": [(1, "يناير"), (2, "فبراير"), (3, "مارس"), (4, "أبريل"), (5, "مايو"), (6, "يونيو"), (7, "يوليو"), (8, "أغسطس"), (9, "سبتمبر"), (10, "أكتوبر"), (11, "نوفمبر"), (12, "ديسمبر")],
     })
 
