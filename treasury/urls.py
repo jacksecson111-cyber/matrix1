@@ -5,6 +5,7 @@ app_name = "treasury"
 urlpatterns = [
     path("", views.treasury_home, name="home"),
     path("accounts/new/", views.treasury_account_create, name="account_create"),
+    path("fx-settings/", views.treasury_fx_settings, name="fx_settings"),
     path("transactions/new/", views.transaction_create, name="transaction_create"),
     path("transfers/new/", views.transfer_create, name="transfer_create"),
     path("transfers/<int:transfer_id>/post/", views.transfer_post, name="transfer_post"),
