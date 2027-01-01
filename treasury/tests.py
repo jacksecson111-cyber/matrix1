@@ -96,6 +96,23 @@ class TreasuryWorkflowTests(TestCase):
                 description="Invalid cross-company movement", created_by=self.owner,
             )
 
+    def test_cross_currency_transfer_is_rejected_until_fx_accounting_is_configured(self):
+        from treasury.models import TreasuryTransfer
+        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+        CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
+        usd_gl = Account.objects.create(company=self.company, code="1015", name="USD Bank", account_type="asset")
+        usd_bank = TreasuryAccount.objects.create(
+            company=self.company, name="USD Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=usd_gl, currency=usd,
+        )
+        with self.assertRaises(ValidationError):
+            TreasuryTransfer.objects.create(
+                company=self.company, source_account=self.treasury, destination_account=usd_bank,
+                transfer_date=date(2026, 1, 15), amount=Decimal("100"),
+                description="Cross-currency transfer must wait for FX controls", created_by=self.owner,
+            )
+        self.assertFalse(TreasuryTransfer.objects.filter(company=self.company).exists())
+
     def test_viewer_can_read_but_cannot_create_or_post(self):
         self.client.force_login(self.viewer)
         url = reverse("treasury:home", args=[self.company.pk])
