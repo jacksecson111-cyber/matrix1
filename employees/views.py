@@ -1,0 +1,176 @@
+from datetime import date
+from io import BytesIO
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError
+from django.http import Http404, HttpResponse, HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.dateparse import parse_date
+
+from core.models import Company, CompanyMembership, Branch
+from .models import Employee, AttendanceRecord
+from .services import confirm_attendance
+
+EDITOR_ROLES = {CompanyMembership.OWNER, CompanyMembership.ADMIN, CompanyMembership.ACCOUNTANT}
+
+
+def _scope(request, company_id):
+    company = get_object_or_404(Company, pk=company_id, is_active=True)
+    membership = None if request.user.is_superuser else CompanyMembership.objects.filter(
+        company=company, user=request.user, is_active=True
+    ).first()
+    if not request.user.is_superuser and membership is None:
+        raise Http404
+    return company, membership
+
+
+def _can_edit(request, membership):
+    return request.user.is_superuser or (membership is not None and membership.role in EDITOR_ROLES)
+
+
+@login_required
+def home(request, company_id):
+    company, membership = _scope(request, company_id)
+    employees = Employee.objects.filter(company=company).select_related("branch")
+    attendance = AttendanceRecord.objects.filter(company=company).select_related(
+        "employee", "created_by", "confirmed_by"
+    )[:100]
+    return render(request, "employees/home.html", {
+        "company": company, "employees": employees, "attendance": attendance,
+        "can_edit": _can_edit(request, membership),
+        "active_count": employees.filter(status=Employee.Status.ACTIVE).count(),
+        "today": date.today(),
+    })
+
+
+@login_required
+def employee_create(request, company_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية العرض فقط.")
+    branches = Branch.objects.filter(company=company, is_active=True)
+    if request.method == "POST":
+        try:
+            employee = Employee(
+                company=company,
+                branch=branches.filter(pk=request.POST.get("branch")).first() if request.POST.get("branch") else None,
+                employee_number=request.POST.get("employee_number", "").strip(),
+                full_name=request.POST.get("full_name", "").strip(),
+                job_title=request.POST.get("job_title", "").strip(),
+                email=request.POST.get("email", "").strip(),
+                phone=request.POST.get("phone", "").strip(),
+                hire_date=parse_date(request.POST.get("hire_date", "")),
+                status=request.POST.get("status", Employee.Status.ACTIVE),
+            )
+            if not employee.hire_date:
+                raise ValidationError("أدخل تاريخ تعيين صحيحاً.")
+            employee.save()
+            messages.success(request, "تم حفظ ملف الموظف.")
+            return redirect("employees:home", company_id=company.pk)
+        except (ValidationError, IntegrityError, ValueError) as exc:
+            messages.error(request, str(exc))
+    return render(request, "employees/employee_form.html", {"company": company, "branches": branches})
+
+
+@login_required
+def attendance_create(request, company_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية العرض فقط.")
+    employees = Employee.objects.filter(company=company, status=Employee.Status.ACTIVE)
+    if request.method == "POST":
+        try:
+            work_date = parse_date(request.POST.get("work_date", ""))
+            if not work_date:
+                raise ValidationError("أدخل تاريخ دوام صحيحاً.")
+            record = AttendanceRecord(
+                company=company,
+                employee=get_object_or_404(employees, pk=request.POST.get("employee")),
+                work_date=work_date,
+                attendance_status=request.POST.get("attendance_status", ""),
+                clock_in=request.POST.get("clock_in") or None,
+                clock_out=request.POST.get("clock_out") or None,
+                notes=request.POST.get("notes", "").strip(),
+                created_by=request.user,
+            )
+            record.save()
+            messages.success(request, "تم حفظ سجل الحضور كمسودة؛ لن يعتمد قبل تنفيذ الاعتماد.")
+            return redirect("employees:home", company_id=company.pk)
+        except (ValidationError, IntegrityError, ValueError) as exc:
+            messages.error(request, str(exc))
+    return render(request, "employees/attendance_form.html", {
+        "company": company, "employees": employees,
+        "statuses": AttendanceRecord.AttendanceStatus.choices,
+        "today": date.today(),
+    })
+
+
+@login_required
+def attendance_confirm(request, company_id, record_id):
+    if request.method != "POST":
+        raise Http404
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("لا تملك صلاحية اعتماد الحضور.")
+    try:
+        confirm_attendance(record_id=record_id, company=company, user=request.user)
+        messages.success(request, "تم اعتماد سجل الحضور وأصبح غير قابل للتعديل.")
+    except (ValidationError, AttendanceRecord.DoesNotExist) as exc:
+        messages.error(request, str(exc))
+    return redirect("employees:home", company_id=company.pk)
+
+
+@login_required
+def export(request, company_id, file_type):
+    company, membership = _scope(request, company_id)
+    employees = Employee.objects.filter(company=company).select_related("branch").order_by("employee_number")
+    attendance = AttendanceRecord.objects.filter(company=company).select_related("employee").order_by("-work_date", "employee__employee_number")
+    if file_type == "excel":
+        from openpyxl import Workbook
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "الموظفون"
+        sheet.sheet_view.rightToLeft = True
+        sheet.append(["رقم الموظف", "الاسم", "المسمى الوظيفي", "الفرع", "الهاتف", "البريد", "تاريخ التعيين", "الحالة"])
+        for row in employees:
+            sheet.append([row.employee_number, row.full_name, row.job_title, row.branch.name if row.branch else "", row.phone, row.email, row.hire_date.isoformat(), row.get_status_display()])
+        log = workbook.create_sheet("الحضور")
+        log.sheet_view.rightToLeft = True
+        log.append(["التاريخ", "رقم الموظف", "الموظف", "الحالة", "الحضور", "الانصراف", "حالة السجل"])
+        for row in attendance:
+            log.append([row.work_date.isoformat(), row.employee.employee_number, row.employee.full_name, row.get_attendance_status_display(), row.clock_in.isoformat() if row.clock_in else "", row.clock_out.isoformat() if row.clock_out else "", row.get_record_status_display()])
+        output = BytesIO()
+        workbook.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-employees-attendance-{company.pk}.xlsx"'
+        return response
+    if file_type == "word":
+        from docx import Document
+        document = Document()
+        document.add_heading("FINORA — سجل الموظفين والحضور", 0)
+        document.add_paragraph(f"الشركة: {company.name}")
+        document.add_heading("الموظفون", level=1)
+        table = document.add_table(rows=1, cols=5)
+        for cell, label in zip(table.rows[0].cells, ["الرقم", "الاسم", "المسمى", "الفرع", "الحالة"]):
+            cell.text = label
+        for row in employees:
+            cells = table.add_row().cells
+            for cell, value in zip(cells, [row.employee_number, row.full_name, row.job_title, row.branch.name if row.branch else "—", row.get_status_display()]):
+                cell.text = value
+        document.add_heading("سجلات الحضور", level=1)
+        table = document.add_table(rows=1, cols=6)
+        for cell, label in zip(table.rows[0].cells, ["التاريخ", "الموظف", "الحالة", "الحضور", "الانصراف", "الاعتماد"]):
+            cell.text = label
+        for row in attendance:
+            cells = table.add_row().cells
+            values = [row.work_date.isoformat(), row.employee.full_name, row.get_attendance_status_display(), row.clock_in.isoformat() if row.clock_in else "—", row.clock_out.isoformat() if row.clock_out else "—", row.get_record_status_display()]
+            for cell, value in zip(cells, values):
+                cell.text = value
+        output = BytesIO()
+        document.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-employees-attendance-{company.pk}.docx"'
+        return response
+    return HttpResponse("نوع التصدير غير مدعوم.", status=400)
