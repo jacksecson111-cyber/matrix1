@@ -99,3 +99,58 @@ class PayrollFoundationTests(TestCase):
         self.assertEqual(line.paid_amount,Decimal("1000.0000"))
         self.assertEqual(line.outstanding,Decimal("1550.0000"))
         self.assertEqual(line.payments.count(),1)
+
+    def test_viewer_can_read_payroll_but_cannot_change_or_pay_it(self):
+        viewer = get_user_model().objects.create_user(
+            username="payroll_viewer", password="Strong-test-pass-928!"
+        )
+        CompanyMembership.objects.create(
+            company=self.company, user=viewer, role=CompanyMembership.VIEWER
+        )
+        run = generate_payroll_run(
+            self.company, 2027, 4, date(2027, 4, 30), self.owner
+        )
+        line = run.lines.get(employee=self.employee)
+        self.client.force_login(viewer)
+
+        self.assertEqual(
+            self.client.get(reverse("payroll:home", args=[self.company.pk])).status_code,
+            200,
+        )
+        detail = self.client.get(
+            reverse("payroll:run_detail", args=[self.company.pk, run.pk])
+        )
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "Payroll Employee")
+        self.assertEqual(
+            self.client.get(
+                reverse("payroll:export", args=[self.company.pk, "excel"])
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("payroll:export", args=[self.company.pk, "word"])
+            ).status_code,
+            200,
+        )
+
+        denied_posts = [
+            ("payroll:run_create", [self.company.pk]),
+            ("payroll:run_approve", [self.company.pk, run.pk]),
+            ("payroll:run_post", [self.company.pk, run.pk]),
+            ("payroll:line_pay", [self.company.pk, line.pk]),
+            ("payroll:employee_salary_setup", [self.company.pk, self.employee.pk]),
+            ("payroll:accounting_setup", [self.company.pk]),
+        ]
+        for route, args in denied_posts:
+            with self.subTest(route=route):
+                response = self.client.post(reverse(route, args=args), {})
+                self.assertEqual(response.status_code, 403)
+
+        run.refresh_from_db()
+        line.refresh_from_db()
+        self.assertEqual(run.status, PayrollRun.Status.DRAFT)
+        self.assertIsNone(run.journal_entry_id)
+        self.assertEqual(line.payments.count(), 0)
+        self.assertEqual(line.paid_amount, Decimal("0.0000"))
