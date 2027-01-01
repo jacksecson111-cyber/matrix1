@@ -356,7 +356,7 @@ class DraftNote(models.Model):
         FINALIZED = "finalized", "نهائية"
 
     company = models.ForeignKey(Company, on_delete=models.PROTECT, related_name="draft_notes")
-    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="finora_draft_notes")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="finora_draft_notes", db_index=False)
     title = models.CharField(max_length=160)
     content = models.TextField(blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
@@ -368,6 +368,7 @@ class DraftNote(models.Model):
         ordering = ["-updated_at", "-id"]
         indexes = [
             models.Index(fields=["company", "status", "updated_at"], name="sales_note_company_status_idx"),
+            models.Index(fields=["author"], name="sales_draftnote_author_idx"),
         ]
 
     def clean(self):
