@@ -6,7 +6,7 @@ from django.db.models import Q, F
 from django.conf import settings
 from core.models import Company
 from parties.models import Party
-from currencies.models import Currency
+from currencies.models import Currency, ExchangeRate
 
 class Invoice(models.Model):
     class Kind(models.TextChoices):
@@ -178,6 +178,7 @@ class Payment(models.Model):
     )
     payment_date = models.DateField()
     amount = models.DecimalField(max_digits=24, decimal_places=4)
+    exchange_rate = models.DecimalField(max_digits=24, decimal_places=10, default=1)
     reference = models.CharField(max_length=100, blank=True)
     notes = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -190,6 +191,8 @@ class Payment(models.Model):
 
     def clean(self):
         super().clean()
+        if self.exchange_rate <= 0:
+            raise ValidationError({"exchange_rate": "سعر صرف الدفعة يجب أن يكون موجباً."})
         if self.invoice_id:
             invoice = self.invoice
             if invoice.status != Invoice.Status.ISSUED:
@@ -212,8 +215,23 @@ class Payment(models.Model):
         if not self.invoice_id:
             raise ValidationError({"invoice": "الفاتورة مطلوبة."})
         with transaction.atomic():
-            locked_invoice = Invoice.objects.select_for_update().get(pk=self.invoice_id)
+            locked_invoice = Invoice.objects.select_for_update().select_related("currency", "company").get(pk=self.invoice_id)
             self.invoice = locked_invoice
+            base_currency = Currency.objects.filter(code=locked_invoice.company.base_currency, is_active=True).first()
+            if base_currency is None:
+                raise ValidationError("العملة الأساسية للشركة غير موجودة.")
+            if locked_invoice.currency_id == base_currency.pk:
+                self.exchange_rate = Decimal("1")
+            else:
+                rate = ExchangeRate.objects.filter(
+                    company=locked_invoice.company,
+                    from_currency=locked_invoice.currency,
+                    to_currency=base_currency,
+                    effective_date__lte=self.payment_date,
+                ).order_by("-effective_date", "-id").first()
+                if rate is None:
+                    raise ValidationError("لا يوجد سعر صرف معتمد بتاريخ الدفعة أو قبله.")
+                self.exchange_rate = rate.rate
             self.full_clean()
             return super().save(*args, **kwargs)
 
@@ -233,6 +251,8 @@ class InvoiceAccountingProfile(models.Model):
     cash_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_cash")
     inventory_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_inventory")
     cost_of_goods_sold_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_cogs")
+    fx_gain_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_fx_gain")
+    fx_loss_account = models.ForeignKey("accounting.Account", on_delete=models.PROTECT, null=True, blank=True, related_name="invoice_profiles_fx_loss")
     updated_at = models.DateTimeField(auto_now=True)
 
     def clean(self):
@@ -247,6 +267,8 @@ class InvoiceAccountingProfile(models.Model):
             "cash_account": "asset",
             "inventory_account": "asset",
             "cost_of_goods_sold_account": "expense",
+            "fx_gain_account": "revenue",
+            "fx_loss_account": "expense",
         }
         errors = {}
         for field, account_type in expected.items():
