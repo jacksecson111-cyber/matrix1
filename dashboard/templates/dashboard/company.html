@@ -3,5 +3,41 @@
 <div class="grid">
 <a class="card" href="{% url 'dashboard:accounts' company.id %}"><h2>دليل الحسابات</h2><strong>{{ account_count }}</strong><p class="muted">الحسابات والتصنيفات المحاسبية</p></a>
 <a class="card" href="{% url 'dashboard:journals' company.id %}"><h2>القيود اليومية</h2><strong>{{ journal_count }}</strong><p class="muted">المسودات والقيود المرحلة</p></a>
-<a class="card" href="{% url 'dashboard:parties' company.id %}"><h2>العملاء والموردون</h2><strong>{{ party_count }}</strong><p class="muted">الأطراف التجارية</p></a><a class="card" href="{% url 'dashboard:company_currencies' company.id %}"><h2>العملات وأسعار الصرف</h2><strong>{{ company.base_currency }}</strong><p class="muted">العملات المفعّلة وأسعار الصرف الخاصة بالشركة</p></a></div>
+<a class="card" href="{% url 'dashboard:parties' company.id %}"><h2>العملاء والموردون</h2><strong>{{ party_count }}</strong><p class="muted">الأطراف التجارية</p></a>
+<a class="card" href="{% url 'dashboard:company_currencies' company.id %}"><h2>العملات وأسعار الصرف</h2><strong>{{ company.base_currency }}</strong><p class="muted">العملات المفعّلة وأسعار الصرف الخاصة بالشركة</p></a></div>
+
+<section class="card">
+<h2>السنة المالية والفترات المحاسبية</h2>
+<p class="muted">إقفال الفترة يمنع ترحيل قيود جديدة إليها. إقفال السنة ينشئ قيداً متوازناً لتصفير الإيرادات والمصروفات وترحيل صافي النتيجة إلى حساب الأرباح المحتجزة الذي تحدده.</p>
+{% for year in fiscal_years %}
+<div class="card">
+<h3>{{ year.name }} · {{ year.start_date }} — {{ year.end_date }} · {{ year.get_status_display }}</h3>
+{% if can_edit %}
+{% if year.status == "open" %}
+<form method="post" action="{% url 'dashboard:fiscal_year_close' company.id year.id %}">{% csrf_token %}
+<label>حساب الأرباح المحتجزة لترحيل نتيجة السنة</label>
+<select name="retained_earnings_account" required><option value="">اختر حساب حقوق ملكية</option>{% for account in retained_earnings_accounts %}<option value="{{ account.id }}">{{ account.code }} — {{ account.name }}</option>{% endfor %}</select>
+<button type="submit">إقفال السنة وإنشاء قيد الإقفال</button>
+</form>
+{% else %}
+<form method="post" action="{% url 'dashboard:fiscal_year_reopen' company.id year.id %}">{% csrf_token %}<button type="submit">إعادة فتح السنة</button></form>
+{% endif %}
+{% endif %}
+<table><tr><th>الفترة</th><th>من</th><th>إلى</th><th>الحالة</th><th>الإجراء</th></tr>
+{% for period in year.periods.all %}
+<tr><td>{{ period.period_number }} · {{ period.name }}</td><td>{{ period.start_date }}</td><td>{{ period.end_date }}</td><td>{{ period.get_status_display }}</td><td>
+{% if can_edit and year.status == "open" %}
+{% if period.status == "open" %}
+<form method="post" action="{% url 'dashboard:accounting_period_close' company.id period.id %}">{% csrf_token %}<button type="submit">إقفال الفترة</button></form>
+{% else %}
+<form method="post" action="{% url 'dashboard:accounting_period_reopen' company.id period.id %}">{% csrf_token %}<button type="submit">إعادة فتح</button></form>
+{% endif %}
+{% else %}—{% endif %}
+</td></tr>
+{% empty %}<tr><td colspan="5">لا توجد فترات مسجلة.</td></tr>{% endfor %}
+</table>
+</div>
+{% empty %}<p class="empty">لا توجد سنوات مالية.</p>{% endfor %}
+</section>
+
 <section class="card"><h2>سجل التدقيق الأخير</h2>{% if recent_audit %}<table><tr><th>التاريخ</th><th>المستخدم</th><th>العملية</th><th>العنصر</th></tr>{% for a in recent_audit %}<tr><td>{{ a.created_at }}</td><td>{{ a.user.username }}</td><td>{{ a.get_action_display }}</td><td>{{ a.object_label }}</td></tr>{% endfor %}</table>{% else %}<p class="empty">لا توجد عمليات بعد.</p>{% endif %}</section>{% endblock %}

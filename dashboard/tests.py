@@ -1,6 +1,7 @@
 from decimal import Decimal
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.db.models import Sum
 from django.urls import reverse
 from core.models import Company, CompanyMembership
 
@@ -375,3 +376,120 @@ class TrialBalanceReportTests(TestCase):
             )
             self.assertEqual(exported.status_code, 200)
             self.assertIn(content_type, exported["Content-Type"])
+
+
+
+class FiscalYearClosingWorkflowTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="year-close-owner", password="Strong-test-pass-928!",
+        )
+        self.company = Company.objects.create(
+            code="CLOSE-01", name="Closing Company", country="IT",
+            base_currency="EUR", timezone="Europe/Rome",
+        )
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.OWNER)
+        self.eur = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        CompanyCurrency.objects.create(company=self.company, currency=self.eur, is_enabled=True, is_default=True)
+        self.cash = Account.objects.create(company=self.company, code="1000", name="Cash", account_type="asset")
+        self.revenue = Account.objects.create(company=self.company, code="4000", name="Revenue", account_type="revenue")
+        self.expense = Account.objects.create(company=self.company, code="5000", name="Expense", account_type="expense")
+        self.retained = Account.objects.create(company=self.company, code="3000", name="Retained earnings", account_type="equity")
+        self.year = FiscalYear.objects.create(
+            company=self.company, code="2026", name="FY 2026",
+            start_date=date(2026, 1, 1), end_date=date(2026, 12, 31),
+        )
+        self.january = AccountingPeriod.objects.create(
+            fiscal_year=self.year, period_number=1, name="January",
+            start_date=date(2026, 1, 1), end_date=date(2026, 1, 31),
+        )
+        self.final_period = AccountingPeriod.objects.create(
+            fiscal_year=self.year, period_number=12, name="February–December",
+            start_date=date(2026, 2, 1), end_date=date(2026, 12, 31),
+        )
+
+    def _post_pair(self, description, debit_account, credit_account, amount, entry_date):
+        entry = JournalEntry.objects.create(
+            company=self.company, fiscal_year=self.year, period=self.january,
+            entry_date=entry_date, description=description,
+        )
+        add_journal_line(entry.pk, debit_account.pk, debit=str(amount))
+        add_journal_line(entry.pk, credit_account.pk, credit=str(amount))
+        post_journal_entry(entry.pk, self.user)
+        return entry
+
+    def test_close_year_posts_balanced_closing_entry_and_carries_profit_to_equity(self):
+        self._post_pair("Sales", self.cash, self.revenue, "75", date(2026, 1, 12))
+        self._post_pair("Expense", self.expense, self.cash, "25", date(2026, 1, 13))
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("dashboard:fiscal_year_close", args=[self.company.pk, self.year.pk]),
+            {"retained_earnings_account": self.retained.pk},
+        )
+        self.assertRedirects(response, reverse("dashboard:company_overview", args=[self.company.pk]))
+        self.year.refresh_from_db()
+        self.assertEqual(self.year.status, FiscalYear.Status.CLOSED)
+        self.assertFalse(AccountingPeriod.objects.filter(fiscal_year=self.year, status=AccountingPeriod.Status.OPEN).exists())
+        closing = JournalEntry.objects.get(fiscal_year=self.year, reference="FINORA-YEAR-CLOSE:2026")
+        self.assertEqual(closing.status, JournalEntry.Status.POSTED)
+        totals = closing.lines.aggregate(debit=Sum("base_debit"), credit=Sum("base_credit"))
+        self.assertEqual(totals["debit"], Decimal("75.0000"))
+        self.assertEqual(totals["credit"], Decimal("75.0000"))
+        retained_line = closing.lines.get(account=self.retained)
+        self.assertEqual(retained_line.base_credit, Decimal("50.0000"))
+        self.assertEqual(AuditLog.objects.filter(company=self.company, entity_type="FiscalYear").count(), 1)
+
+        from dashboard.views import _balance_sheet_data, _income_statement_data
+        assets, liabilities, equity, total_assets, total_liabilities, total_equity, net_profit = _balance_sheet_data(self.company, date(2026, 12, 31))
+        self.assertEqual(net_profit, Decimal("0"))
+        self.assertEqual(total_equity, Decimal("50.0000"))
+        self.assertEqual(total_assets, Decimal("50.0000"))
+        revenues, expenses, revenue_total, expense_total, operating_profit = _income_statement_data(self.company, date(2026, 1, 1), date(2026, 12, 31))
+        self.assertEqual(revenue_total, Decimal("75.0000"))
+        self.assertEqual(expense_total, Decimal("25.0000"))
+        self.assertEqual(operating_profit, Decimal("50.0000"))
+
+    def test_period_cannot_close_while_draft_journals_remain(self):
+        draft = JournalEntry.objects.create(
+            company=self.company, fiscal_year=self.year, period=self.january,
+            entry_date=date(2026, 1, 20), description="Unposted draft",
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(
+            reverse("dashboard:accounting_period_close", args=[self.company.pk, self.january.pk]),
+        )
+        self.assertRedirects(response, reverse("dashboard:company_overview", args=[self.company.pk]))
+        self.january.refresh_from_db()
+        self.assertEqual(self.january.status, AccountingPeriod.Status.OPEN)
+        self.assertTrue(JournalEntry.objects.filter(pk=draft.pk, status=JournalEntry.Status.DRAFT).exists())
+
+    def test_year_close_rejects_retained_account_from_another_company(self):
+        other = Company.objects.create(code="CLOSE-02", name="Other", country="BE", base_currency="EUR")
+        foreign_retained = Account.objects.create(company=other, code="3000", name="Foreign equity", account_type="equity")
+        self.client.force_login(self.user)
+        self.client.post(
+            reverse("dashboard:fiscal_year_close", args=[self.company.pk, self.year.pk]),
+            {"retained_earnings_account": foreign_retained.pk},
+        )
+        self.year.refresh_from_db()
+        self.assertEqual(self.year.status, FiscalYear.Status.OPEN)
+        self.assertFalse(JournalEntry.objects.filter(fiscal_year=self.year, reference__startswith="FINORA-YEAR-CLOSE:").exists())
+
+    def test_reopening_year_requires_periods_to_be_reopened_from_last_to_first(self):
+        self.year.status = FiscalYear.Status.CLOSED
+        self.year.save(update_fields=["status", "updated_at"])
+        self.january.status = AccountingPeriod.Status.CLOSED
+        self.january.save(update_fields=["status", "updated_at"])
+        self.final_period.status = AccountingPeriod.Status.CLOSED
+        self.final_period.save(update_fields=["status", "updated_at"])
+        self.client.force_login(self.user)
+        self.client.post(reverse("dashboard:fiscal_year_reopen", args=[self.company.pk, self.year.pk]))
+        self.year.refresh_from_db()
+        self.assertEqual(self.year.status, FiscalYear.Status.OPEN)
+        blocked = self.client.post(reverse("dashboard:accounting_period_reopen", args=[self.company.pk, self.january.pk]))
+        self.assertRedirects(blocked, reverse("dashboard:company_overview", args=[self.company.pk]))
+        self.january.refresh_from_db()
+        self.assertEqual(self.january.status, AccountingPeriod.Status.CLOSED)
+        self.client.post(reverse("dashboard:accounting_period_reopen", args=[self.company.pk, self.final_period.pk]))
+        self.final_period.refresh_from_db()
+        self.assertEqual(self.final_period.status, AccountingPeriod.Status.OPEN)

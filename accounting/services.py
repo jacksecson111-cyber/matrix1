@@ -126,3 +126,187 @@ def post_journal_entry(entry_id, user):
         reason="ترحيل قيد يومية",
     )
     return entry
+
+
+
+@transaction.atomic
+def close_accounting_period(period_id, user):
+    period = AccountingPeriod.objects.select_for_update().select_related("fiscal_year", "fiscal_year__company").get(pk=period_id)
+    year = FiscalYear.objects.select_for_update().get(pk=period.fiscal_year_id)
+    if year.status != FiscalYear.Status.OPEN:
+        raise ValidationError("لا يمكن إقفال فترة تابعة لسنة مالية مغلقة.")
+    if period.status == AccountingPeriod.Status.CLOSED:
+        raise ValidationError("الفترة مغلقة بالفعل.")
+    if JournalEntry.objects.filter(period=period, status=JournalEntry.Status.DRAFT).exists():
+        raise ValidationError("لا يمكن إقفال الفترة لوجود قيود مسودة. رحّل القيود أو عالجها أولاً.")
+    period.status = AccountingPeriod.Status.CLOSED
+    period.save(update_fields=["status", "updated_at"])
+    AuditLog.objects.create(
+        company=year.company, user=user, action=AuditLog.Action.UPDATE,
+        entity_type="AccountingPeriod", object_id=str(period.pk),
+        object_label=f"{year.name} — {period.name}",
+        changes={"status": {"old": AccountingPeriod.Status.OPEN, "new": AccountingPeriod.Status.CLOSED}},
+        reason="إقفال فترة محاسبية",
+    )
+    return period
+
+
+@transaction.atomic
+def reopen_accounting_period(period_id, user):
+    period = AccountingPeriod.objects.select_for_update().select_related("fiscal_year", "fiscal_year__company").get(pk=period_id)
+    year = FiscalYear.objects.select_for_update().get(pk=period.fiscal_year_id)
+    if year.status != FiscalYear.Status.OPEN:
+        raise ValidationError("أعد فتح السنة المالية أولاً قبل إعادة فتح إحدى فتراتها.")
+    if period.status != AccountingPeriod.Status.CLOSED:
+        raise ValidationError("الفترة مفتوحة بالفعل.")
+    later_closed = AccountingPeriod.objects.filter(
+        fiscal_year=year, period_number__gt=period.period_number,
+        status=AccountingPeriod.Status.CLOSED,
+    ).exists()
+    if later_closed:
+        raise ValidationError("أعد فتح الفترات اللاحقة أولاً، بدءاً من آخر فترة.")
+    period.status = AccountingPeriod.Status.OPEN
+    period.save(update_fields=["status", "updated_at"])
+    AuditLog.objects.create(
+        company=year.company, user=user, action=AuditLog.Action.UPDATE,
+        entity_type="AccountingPeriod", object_id=str(period.pk),
+        object_label=f"{year.name} — {period.name}",
+        changes={"status": {"old": AccountingPeriod.Status.CLOSED, "new": AccountingPeriod.Status.OPEN}},
+        reason="إعادة فتح فترة محاسبية",
+    )
+    return period
+
+
+@transaction.atomic
+def close_fiscal_year(year_id, retained_earnings_account_id, user):
+    from django.db.models import Sum
+    from .models import Account
+    year = FiscalYear.objects.select_for_update().select_related("company").get(pk=year_id)
+    if year.status != FiscalYear.Status.OPEN:
+        raise ValidationError("السنة المالية مغلقة بالفعل.")
+    periods = list(
+        AccountingPeriod.objects.select_for_update().filter(fiscal_year=year).order_by("period_number")
+    )
+    if not periods:
+        raise ValidationError("لا يمكن إقفال سنة مالية بلا فترات محاسبية.")
+    final_period = periods[-1]
+    if not (final_period.start_date <= year.end_date <= final_period.end_date):
+        raise ValidationError("يجب أن تغطي آخر فترة تاريخ نهاية السنة المالية حتى يمكن إنشاء قيد الإقفال.")
+    if final_period.status != AccountingPeriod.Status.OPEN:
+        raise ValidationError("يجب أن تبقى آخر فترة مفتوحة حتى يمكن ترحيل قيد الإقفال.")
+    if JournalEntry.objects.filter(fiscal_year=year, status=JournalEntry.Status.DRAFT).exists():
+        raise ValidationError("لا يمكن إقفال السنة لوجود قيود مسودة. رحّل القيود أو عالجها أولاً.")
+    retained = Account.objects.filter(
+        pk=retained_earnings_account_id, company=year.company,
+        account_type="equity", is_group=False, allow_entries=True, is_active=True,
+    ).first()
+    if retained is None:
+        raise ValidationError("اختر حساب أرباح محتجزة نشطاً من نوع حقوق الملكية تابعاً لهذه الشركة.")
+    base_currency = Currency.objects.filter(code=year.company.base_currency, is_active=True).first()
+    if base_currency is None:
+        raise ValidationError("العملة الأساسية للشركة غير موجودة أو غير نشطة.")
+
+    balances = list(
+        JournalLine.objects.filter(
+            entry__company=year.company,
+            entry__fiscal_year=year,
+            entry__status=JournalEntry.Status.POSTED,
+            account__account_type__in=["revenue", "expense"],
+            account__is_group=False,
+        ).values(
+            "account_id", "account__account_type",
+        ).annotate(
+            debit_total=Sum("base_debit"), credit_total=Sum("base_credit"),
+        ).order_by("account_id")
+    )
+    closing_lines = []
+    net_profit = Decimal("0")
+    for item in balances:
+        debit_total = item["debit_total"] or Decimal("0")
+        credit_total = item["credit_total"] or Decimal("0")
+        if item["account__account_type"] == "revenue":
+            balance = credit_total - debit_total
+            net_profit += balance
+            debit, credit = (balance, Decimal("0")) if balance > 0 else (Decimal("0"), -balance)
+        else:
+            balance = debit_total - credit_total
+            net_profit -= balance
+            debit, credit = (Decimal("0"), balance) if balance > 0 else (-balance, Decimal("0"))
+        if debit or credit:
+            closing_lines.append((item["account_id"], debit, credit))
+
+    closing_entry = None
+    if closing_lines:
+        closing_entry = JournalEntry.objects.create(
+            company=year.company, fiscal_year=year, period=final_period,
+            entry_date=year.end_date,
+            reference=f"FINORA-YEAR-CLOSE:{year.code}",
+            description=f"قيد إقفال السنة المالية {year.name} وترحيل النتيجة إلى الأرباح المحتجزة",
+        )
+        for account_id, debit, credit in closing_lines:
+            line = JournalLine(
+                entry=closing_entry,
+                account_id=account_id,
+                currency=base_currency,
+                exchange_rate=Decimal("1"),
+                debit=debit, credit=credit,
+                base_debit=debit, base_credit=credit,
+                description="تصفير حساب نتيجة السنة",
+            )
+            line.full_clean()
+            line.save()
+        if net_profit > 0:
+            retained_debit, retained_credit = Decimal("0"), net_profit
+        elif net_profit < 0:
+            retained_debit, retained_credit = -net_profit, Decimal("0")
+        else:
+            retained_debit = retained_credit = Decimal("0")
+        if retained_debit or retained_credit:
+            line = JournalLine(
+                entry=closing_entry,
+                account=retained, currency=base_currency,
+                exchange_rate=Decimal("1"),
+                debit=retained_debit, credit=retained_credit,
+                base_debit=retained_debit, base_credit=retained_credit,
+                description="ترحيل صافي نتيجة السنة إلى الأرباح المحتجزة",
+            )
+            line.full_clean()
+            line.save()
+        post_journal_entry(closing_entry.pk, user)
+
+    for period in periods:
+        if period.status != AccountingPeriod.Status.CLOSED:
+            period.status = AccountingPeriod.Status.CLOSED
+            period.save(update_fields=["status", "updated_at"])
+    year.status = FiscalYear.Status.CLOSED
+    year.save(update_fields=["status", "updated_at"])
+    AuditLog.objects.create(
+        company=year.company, user=user, action=AuditLog.Action.UPDATE,
+        entity_type="FiscalYear", object_id=str(year.pk),
+        object_label=year.name,
+        changes={
+            "status": {"old": FiscalYear.Status.OPEN, "new": FiscalYear.Status.CLOSED},
+            "closing_entry_id": closing_entry.pk if closing_entry else None,
+            "retained_earnings_account_id": retained.pk,
+            "net_profit_transferred": str(net_profit),
+        },
+        reason="إقفال السنة المالية وترحيل نتيجتها",
+    )
+    return year, closing_entry
+
+
+@transaction.atomic
+def reopen_fiscal_year(year_id, user):
+    year = FiscalYear.objects.select_for_update().select_related("company").get(pk=year_id)
+    if year.status != FiscalYear.Status.CLOSED:
+        raise ValidationError("السنة المالية مفتوحة بالفعل.")
+    year.status = FiscalYear.Status.OPEN
+    year.save(update_fields=["status", "updated_at"])
+    AuditLog.objects.create(
+        company=year.company, user=user, action=AuditLog.Action.UPDATE,
+        entity_type="FiscalYear", object_id=str(year.pk),
+        object_label=year.name,
+        changes={"status": {"old": FiscalYear.Status.CLOSED, "new": FiscalYear.Status.OPEN}},
+        reason="إعادة فتح السنة المالية",
+    )
+    return year

@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Sum, Q
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
@@ -15,7 +15,7 @@ from core.models import Company, CompanyMembership
 from core.utils import company_today
 from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry, JournalLine
-from accounting.services import add_journal_line, post_journal_entry
+from accounting.services import (add_journal_line, post_journal_entry, close_accounting_period, reopen_accounting_period, close_fiscal_year, reopen_fiscal_year)
 from parties.models import Party
 from audit.models import AuditLog
 
@@ -180,6 +180,8 @@ def company_overview(request, company_id):
         "party_count": Party.objects.filter(company=company).count(),
         "journal_count": JournalEntry.objects.filter(company=company).count(),
         "recent_audit": AuditLog.objects.filter(company=company).select_related("user")[:8] if (request.user.is_superuser or (membership is not None and membership.role in {CompanyMembership.OWNER, CompanyMembership.ADMIN, CompanyMembership.ACCOUNTANT})) else AuditLog.objects.none(),
+        "fiscal_years": FiscalYear.objects.filter(company=company).prefetch_related("periods").order_by("-start_date"),
+        "retained_earnings_accounts": Account.objects.filter(company=company, account_type="equity", is_group=False, allow_entries=True, is_active=True).order_by("code"),
     }
     return render(request, "dashboard/company.html", context)
 
@@ -311,6 +313,77 @@ def journal_post(request, company_id, entry_id):
     except ValidationError as exc:
         messages.error(request, str(exc))
     return redirect("dashboard:journal_detail", company_id=company.pk, entry_id=entry.pk)
+
+
+
+
+@login_required
+def accounting_period_close(request, company_id, period_id):
+    if request.method != "POST":
+        raise Http404
+    company, membership = _company_access(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("لا تملك صلاحية إقفال الفترات.")
+    period = get_object_or_404(AccountingPeriod, pk=period_id, fiscal_year__company=company)
+    try:
+        close_accounting_period(period.pk, request.user)
+        messages.success(request, "تم إقفال الفترة بنجاح.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, str(exc))
+    return redirect("dashboard:company_overview", company_id=company.pk)
+
+
+@login_required
+def accounting_period_reopen(request, company_id, period_id):
+    if request.method != "POST":
+        raise Http404
+    company, membership = _company_access(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("لا تملك صلاحية إعادة فتح الفترات.")
+    period = get_object_or_404(AccountingPeriod, pk=period_id, fiscal_year__company=company)
+    try:
+        reopen_accounting_period(period.pk, request.user)
+        messages.success(request, "تمت إعادة فتح الفترة.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, str(exc))
+    return redirect("dashboard:company_overview", company_id=company.pk)
+
+
+@login_required
+def fiscal_year_close(request, company_id, year_id):
+    if request.method != "POST":
+        raise Http404
+    company, membership = _company_access(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("لا تملك صلاحية إقفال السنوات المالية.")
+    year = get_object_or_404(FiscalYear, pk=year_id, company=company)
+    try:
+        closed_year, closing_entry = close_fiscal_year(
+            year.pk, request.POST.get("retained_earnings_account"), request.user,
+        )
+        if closing_entry:
+            messages.success(request, f"أُقفلت السنة {closed_year.name} ورُحّلت نتيجتها بقيد رقم {closing_entry.entry_number}.")
+        else:
+            messages.success(request, f"أُقفلت السنة {closed_year.name}؛ لا توجد حركة إيرادات أو مصروفات تستلزم قيد إقفال.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, str(exc))
+    return redirect("dashboard:company_overview", company_id=company.pk)
+
+
+@login_required
+def fiscal_year_reopen(request, company_id, year_id):
+    if request.method != "POST":
+        raise Http404
+    company, membership = _company_access(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("لا تملك صلاحية إعادة فتح السنوات المالية.")
+    year = get_object_or_404(FiscalYear, pk=year_id, company=company)
+    try:
+        reopen_fiscal_year(year.pk, request.user)
+        messages.success(request, "أُعيد فتح السنة المالية. تبقى فتراتها مغلقة؛ أعد فتح الفترات المطلوبة بالترتيب من الأخيرة إلى الأولى.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, str(exc))
+    return redirect("dashboard:company_overview", company_id=company.pk)
 
 
 def _trial_balance_data(company, start_date=None, end_date=None):
@@ -583,7 +656,7 @@ def _income_statement_data(company, start_date, end_date):
         entry__entry_date__lte=end_date,
         account__account_type__in=["revenue", "expense"],
         account__is_group=False,
-    ).values("account_id", "account__code", "account__name", "account__account_type").annotate(
+    ).exclude(entry__reference__startswith="FINORA-YEAR-CLOSE:").values("account_id", "account__code", "account__name", "account__account_type").annotate(
         debit=Sum("base_debit"), credit=Sum("base_credit")
     ).order_by("account__code")
     revenues, expenses = [], []
@@ -716,6 +789,8 @@ def _balance_sheet_data(company, end_date):
         entry__company=company,
         entry__status=JournalEntry.Status.POSTED,
         entry__entry_date__lte=end_date,
+        account__account_type__in=["asset", "liability", "equity"],
+        account__is_group=False,
     ).values(
         "account_id", "account__code", "account__name", "account__account_type"
     ).annotate(debit=Sum("base_debit"), credit=Sum("base_credit")).order_by("account__code")
@@ -723,8 +798,6 @@ def _balance_sheet_data(company, end_date):
     total_assets = Decimal("0")
     total_liabilities = Decimal("0")
     total_equity = Decimal("0")
-    total_revenue = Decimal("0")
-    total_expenses = Decimal("0")
     for item in grouped:
         debit = item["debit"] or Decimal("0")
         credit = item["credit"] or Decimal("0")
@@ -744,10 +817,26 @@ def _balance_sheet_data(company, end_date):
             if amount:
                 equity.append({"code": item["account__code"], "name": item["account__name"], "amount": amount})
                 total_equity += amount
-        elif kind == "revenue":
-            total_revenue += credit - debit
-        elif kind == "expense":
-            total_expenses += debit - credit
+
+    fiscal_year = FiscalYear.objects.filter(
+        company=company, start_date__lte=end_date, end_date__gte=end_date,
+    ).first()
+    profit_start = fiscal_year.start_date if fiscal_year else date(end_date.year, 1, 1)
+    profit_totals = JournalLine.objects.filter(
+        entry__company=company,
+        entry__status=JournalEntry.Status.POSTED,
+        entry__entry_date__gte=profit_start,
+        entry__entry_date__lte=end_date,
+        account__account_type__in=["revenue", "expense"],
+        account__is_group=False,
+    ).aggregate(
+        revenue_debit=Sum("base_debit", filter=Q(account__account_type="revenue")),
+        revenue_credit=Sum("base_credit", filter=Q(account__account_type="revenue")),
+        expense_debit=Sum("base_debit", filter=Q(account__account_type="expense")),
+        expense_credit=Sum("base_credit", filter=Q(account__account_type="expense")),
+    )
+    total_revenue = (profit_totals["revenue_credit"] or Decimal("0")) - (profit_totals["revenue_debit"] or Decimal("0"))
+    total_expenses = (profit_totals["expense_debit"] or Decimal("0")) - (profit_totals["expense_credit"] or Decimal("0"))
     net_profit = total_revenue - total_expenses
     return assets, liabilities, equity, total_assets, total_liabilities, total_equity, net_profit
 
