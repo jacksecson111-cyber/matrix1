@@ -135,6 +135,23 @@ class InventoryWorkflowTests(TestCase):
         self.assertEqual(movement.valuation_total, Decimal("18.40"))
         self.assertEqual(balance.inventory_value, Decimal("18.40"))
 
+
+    def test_posting_rejects_currency_disabled_after_draft_creation(self):
+        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+        company_currency = CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
+        movement = StockMovement.objects.create(
+            company=self.company, warehouse=self.warehouse, item=self.item,
+            movement_date=date(2026, 1, 15), direction=StockMovement.Direction.IN,
+            quantity=Decimal("1"), unit_cost=Decimal("10"), currency=usd,
+            created_by=self.owner,
+        )
+        CompanyCurrency.objects.filter(pk=company_currency.pk).update(is_enabled=False)
+        with self.assertRaises(ValidationError):
+            post_stock_movement(movement_id=movement.pk, user=self.owner)
+        movement.refresh_from_db()
+        self.assertEqual(movement.status, StockMovement.Status.DRAFT)
+        self.assertFalse(StockBalance.objects.filter(company=self.company).exists())
+
     def test_foreign_currency_receipt_requires_historical_exchange_rate(self):
         usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
         CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
