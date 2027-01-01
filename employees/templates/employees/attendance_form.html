@@ -1,0 +1,11 @@
+{% extends "dashboard/base.html" %}
+{% block title %}تسجيل حضور | FINORA{% endblock %}
+{% block content %}<div class="page-head"><div><h1>تسجيل الحضور والانصراف</h1><p class="muted">{{ company.name }} · تحفظ السجلات أولاً كمسودات.</p></div><a class="btn secondary" href="{% url 'employees:home' company.id %}">العودة</a></div>
+<div class="card"><form method="post">{% csrf_token %}<div class="form-grid">
+<div><label>الموظف *</label><select name="employee" required><option value="">اختر الموظف</option>{% for employee in employees %}<option value="{{ employee.id }}">{{ employee.employee_number }} — {{ employee.full_name }}</option>{% endfor %}</select></div>
+<div><label>التاريخ *</label><input name="work_date" type="date" value="{{ today|date:'Y-m-d' }}" required></div>
+<div><label>الحالة اليومية *</label><select name="attendance_status" required>{% for value,label in statuses %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+<div><label>وقت الحضور</label><input name="clock_in" type="time"></div>
+<div><label>وقت الانصراف</label><input name="clock_out" type="time"></div>
+<div style="grid-column:1/-1"><label>ملاحظات</label><textarea name="notes" rows="3" maxlength="500"></textarea></div>
+</div><button type="submit">حفظ كمسودة</button></form></div>{% endblock %}
