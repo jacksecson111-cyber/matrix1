@@ -372,8 +372,15 @@ class DraftNote(models.Model):
 
     def clean(self):
         super().clean()
+        errors = {}
         if not self.title.strip():
-            raise ValidationError({"title": "عنوان الملاحظة مطلوب."})
+            errors["title"] = "عنوان الملاحظة مطلوب."
+        if self.status == self.Status.FINALIZED and self.finalized_at is None:
+            errors["finalized_at"] = "يجب تسجيل وقت اعتماد الملاحظة النهائية."
+        if self.status == self.Status.DRAFT and self.finalized_at is not None:
+            errors["finalized_at"] = "لا يجوز تسجيل وقت اعتماد لمسودة غير معتمدة."
+        if errors:
+            raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
         if self.pk:
