@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
-from django.utils.dateparse import parse_date
+from django.utils.dateparse import parse_date, parse_time
 
 from core.models import Company, CompanyMembership, Branch
 from audit.models import AuditLog
@@ -105,8 +105,8 @@ def attendance_create(request, company_id):
                 employee=get_object_or_404(employees, pk=request.POST.get("employee")),
                 work_date=work_date,
                 attendance_status=request.POST.get("attendance_status", ""),
-                clock_in=request.POST.get("clock_in") or None,
-                clock_out=request.POST.get("clock_out") or None,
+                clock_in=parse_time(request.POST.get("clock_in", "")) if request.POST.get("clock_in") else None,
+                clock_out=parse_time(request.POST.get("clock_out", "")) if request.POST.get("clock_out") else None,
                 notes=request.POST.get("notes", "").strip(),
                 created_by=request.user,
             )
@@ -163,6 +163,7 @@ def attendance_monthly(request, company_id):
     return render(request, "employees/attendance_monthly.html", {
         "company": company, "year": year, "month": month, "days": days,
         "rows": rows, "can_edit": _can_edit(request, membership),
+        "months": [(1, "يناير"), (2, "فبراير"), (3, "مارس"), (4, "أبريل"), (5, "مايو"), (6, "يونيو"), (7, "يوليو"), (8, "أغسطس"), (9, "سبتمبر"), (10, "أكتوبر"), (11, "نوفمبر"), (12, "ديسمبر")],
     })
 
 
