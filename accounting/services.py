@@ -48,24 +48,27 @@ def add_journal_line(entry_id, account_id, debit=0, credit=0, currency_id=None, 
     if currency.pk == base_currency.pk:
         rate = Decimal("1")
     else:
-        stored_rate = ExchangeRate.objects.filter(
-            company=entry.company,
-            from_currency=currency,
-            to_currency=base_currency,
-            effective_date__lte=entry.entry_date,
-        ).order_by("-effective_date", "-id").first()
-        if stored_rate is None:
-            raise ValidationError(
-                f"لا يوجد سعر صرف مسجل للعملة {currency.code} مقابل {base_currency.code} "
-                f"في تاريخ القيد أو قبله ({entry.entry_date}). أضف السعر أولاً من إعدادات العملات."
-            )
-        rate = stored_rate.rate
         if use_rate_override:
+            if exchange_rate in (None, ""):
+                raise ValidationError("سعر الصرف المحفوظ للمعاملة مطلوب.")
             rate = Decimal(str(exchange_rate))
             if rate <= 0:
                 raise ValidationError("سعر الصرف المحفوظ للمعاملة يجب أن يكون موجباً.")
-        elif exchange_rate not in (None, "") and Decimal(str(exchange_rate)) != rate:
-            raise ValidationError("سعر الصرف المدخل لا يطابق السعر المعتمد المسجل للشركة في تاريخ القيد.")
+        else:
+            stored_rate = ExchangeRate.objects.filter(
+                company=entry.company,
+                from_currency=currency,
+                to_currency=base_currency,
+                effective_date__lte=entry.entry_date,
+            ).order_by("-effective_date", "-id").first()
+            if stored_rate is None:
+                raise ValidationError(
+                    f"لا يوجد سعر صرف مسجل للعملة {currency.code} مقابل {base_currency.code} "
+                    f"في تاريخ القيد أو قبله ({entry.entry_date}). أضف السعر أولاً من إعدادات العملات."
+                )
+            rate = stored_rate.rate
+            if exchange_rate not in (None, "") and Decimal(str(exchange_rate)) != rate:
+                raise ValidationError("سعر الصرف المدخل لا يطابق السعر المعتمد المسجل للشركة في تاريخ القيد.")
     if debit:
         debit = _round(debit, currency.decimal_places)
         base_debit = _round(debit * rate, base_currency.decimal_places)
