@@ -11,7 +11,7 @@ from parties.models import Party
 from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from inventory.models import Item, Warehouse, StockBalance, StockMovement
 from inventory.services import post_stock_movement
-from .models import Invoice, InvoiceLine, Payment, InvoiceAccountingProfile, DraftNote
+from .models import Invoice, InvoiceLine, Payment, InvoiceAccountingProfile, DraftNote, TaxCode
 from treasury.models import TreasuryAccount, CashTransaction
 from io import BytesIO
 from openpyxl import load_workbook
@@ -789,3 +789,56 @@ class ReceivablesPayablesAgingTests(TestCase):
         self.assertEqual(bad.status_code, 400)
         self.assertIn("spreadsheetml", excel["Content-Type"])
         self.assertIn("wordprocessingml", word["Content-Type"])
+
+
+
+class CompanyTaxCodeTests(TestCase):
+    def setUp(self):
+        self.company = Company.objects.create(code="TAX-BE", name="Belgium Co", country="BE", base_currency="EUR", timezone="Europe/Brussels")
+        self.currency = Currency.objects.create(code="EUR", name_ar="يورو", name_en="Euro")
+        CompanyCurrency.objects.create(company=self.company, currency=self.currency, is_enabled=True, is_default=True)
+        self.customer = Party.objects.create(company=self.company, code="TAX-C", name="Tax customer", kind=Party.Kind.CUSTOMER)
+        self.supplier = Party.objects.create(company=self.company, code="TAX-S", name="Tax supplier", kind=Party.Kind.SUPPLIER)
+
+    def test_company_tax_code_calculates_exclusive_tax_and_snapshots_label(self):
+        code = TaxCode.objects.create(
+            company=self.company, country_code="BE", code="VAT-21", name="VAT Standard",
+            rate=Decimal("21"), effective_from=date(2026, 1, 1),
+        )
+        invoice = Invoice.objects.create(company=self.company, party=self.customer, currency=self.currency, kind=Invoice.Kind.SALES, issue_date=date(2026, 2, 1))
+        line = InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=100, tax_code=code)
+        self.assertEqual(line.tax_rate, Decimal("21"))
+        self.assertEqual(line.tax_amount, Decimal("21.0000"))
+        self.assertEqual(line.line_total, Decimal("121.0000"))
+        code.name = "Renamed VAT"
+        code.rate = Decimal("22")
+        code.save()
+        line.refresh_from_db()
+        self.assertEqual(line.tax_code_name, "VAT Standard")
+        self.assertEqual(line.tax_rate, Decimal("21.0000"))
+        self.assertEqual(line.tax_amount, Decimal("21.0000"))
+
+    def test_tax_inclusive_code_extracts_tax_without_increasing_total(self):
+        code = TaxCode.objects.create(
+            company=self.company, country_code="BE", code="VAT-IN", name="VAT Included",
+            rate=Decimal("10"), effective_from=date(2026, 1, 1), tax_inclusive=True,
+        )
+        invoice = Invoice.objects.create(company=self.company, party=self.customer, currency=self.currency, kind=Invoice.Kind.SALES, issue_date=date(2026, 2, 1))
+        line = InvoiceLine.objects.create(invoice=invoice, description="Inclusive service", quantity=1, unit_price=110, tax_code=code)
+        self.assertEqual(line.tax_amount, Decimal("10.0000"))
+        self.assertEqual(line.line_total, Decimal("110.0000"))
+
+    def test_tax_code_rejects_another_company_or_country_and_expired_code(self):
+        foreign = TaxCode(
+            company=self.company, country_code="SY", code="FOREIGN", name="Foreign tax",
+            rate=Decimal("5"), effective_from=date(2026, 1, 1),
+        )
+        with self.assertRaises(ValidationError):
+            foreign.full_clean()
+        expired = TaxCode.objects.create(
+            company=self.company, country_code="BE", code="OLD", name="Expired tax",
+            rate=Decimal("6"), effective_from=date(2025, 1, 1), effective_to=date(2025, 12, 31),
+        )
+        invoice = Invoice.objects.create(company=self.company, party=self.customer, currency=self.currency, kind=Invoice.Kind.SALES, issue_date=date(2026, 2, 1))
+        with self.assertRaises(ValidationError):
+            InvoiceLine.objects.create(invoice=invoice, description="Expired", quantity=1, unit_price=100, tax_code=expired)
