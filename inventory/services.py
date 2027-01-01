@@ -6,6 +6,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from currencies.models import Currency, ExchangeRate
+from audit.models import AuditLog
 from .models import Item, StockBalance, StockMovement, Warehouse
 
 
@@ -46,6 +47,11 @@ def post_stock_movement(*, movement_id, user):
         return movement
     if movement.status != StockMovement.Status.DRAFT:
         raise ValidationError("حالة حركة المخزون غير صالحة.")
+    if movement.direction not in (
+        StockMovement.Direction.IN, StockMovement.Direction.OUT,
+        StockMovement.Direction.ADJUSTMENT,
+    ):
+        raise ValidationError("اتجاه حركة المخزون غير صالح.")
 
     # Serialize the first balance creation and all movements for this stock key.
     warehouse = Warehouse.objects.select_for_update().get(
@@ -117,4 +123,21 @@ def post_stock_movement(*, movement_id, user):
         "valuation_exchange_rate", "valuation_unit_cost", "valuation_total",
         "status", "posted_by", "posted_at",
     ])
+    AuditLog.objects.create(
+        company=movement.company, user=user, action=AuditLog.Action.POST,
+        entity_type="StockMovement", object_id=str(movement.pk),
+        object_label=f"{movement.item.code} — {movement.warehouse.code}",
+        changes={
+            "status": {"old": StockMovement.Status.DRAFT, "new": StockMovement.Status.POSTED},
+            "direction": movement.direction,
+            "quantity": str(movement.quantity),
+            "currency": movement.currency.code,
+            "valuation_exchange_rate": str(rate),
+            "valuation_unit_cost": str(valuation_unit_cost),
+            "valuation_total": str(valuation_total),
+            "balance_quantity": str(balance.quantity),
+            "balance_inventory_value": str(balance.inventory_value),
+        },
+        reason="ترحيل حركة مخزون وتحديث متوسط التكلفة المرجح",
+    )
     return movement
