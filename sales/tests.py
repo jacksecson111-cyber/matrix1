@@ -277,6 +277,56 @@ class InvoiceJournalPostingTests(TestCase):
         self.assertFalse(JournalEntry.objects.filter(company=self.company, reference=f"FINORA-INVOICE-{invoice.pk}").exists())
 
 
+    def _configure_payment_fx(self):
+        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
+        CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True, is_default=False)
+        ExchangeRate.objects.create(
+            company=self.company, from_currency=usd, to_currency=self.eur,
+            rate=Decimal("0.9500000000"), effective_date=date(2026, 1, 8),
+        )
+        gain = Account.objects.create(company=self.company, code="7100", name="FX gain", account_type="revenue")
+        loss = Account.objects.create(company=self.company, code="6100", name="FX loss", account_type="expense")
+        profile = InvoiceAccountingProfile.objects.get(company=self.company)
+        profile.fx_gain_account = gain
+        profile.fx_loss_account = loss
+        profile.save()
+        return usd, gain, loss
+
+    def test_sales_payment_recognizes_realized_fx_gain_at_payment_date_rate(self):
+        usd, gain, _loss = self._configure_payment_fx()
+        invoice = Invoice.objects.create(
+            company=self.company, party=self.party, currency=usd, kind=Invoice.Kind.SALES,
+            issue_date=date(2026, 1, 5), exchange_rate=Decimal("0.9000000000"),
+        )
+        InvoiceLine.objects.create(invoice=invoice, description="USD service", quantity=1, unit_price=Decimal("100"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        post_invoice_to_journal(invoice.pk, self.user)
+        payment = Payment.objects.create(invoice=invoice, payment_date=date(2026, 1, 8), amount=Decimal("40"))
+        self.assertEqual(payment.exchange_rate, Decimal("0.9500000000"))
+        entry = post_payment_to_journal(payment.pk, self.user)
+        self.assertEqual(entry.lines.get(account=self.cash).base_debit, Decimal("38.0000"))
+        self.assertEqual(entry.lines.get(account=self.ar).base_credit, Decimal("36.0000"))
+        self.assertEqual(entry.lines.get(account=gain).base_credit, Decimal("2.0000"))
+
+    def test_purchase_payment_recognizes_realized_fx_loss_at_payment_date_rate(self):
+        usd, _gain, loss = self._configure_payment_fx()
+        invoice = Invoice.objects.create(
+            company=self.company, party=self.supplier, currency=usd, kind=Invoice.Kind.PURCHASE,
+            issue_date=date(2026, 1, 5), exchange_rate=Decimal("0.9000000000"),
+        )
+        InvoiceLine.objects.create(invoice=invoice, description="USD purchase", quantity=1, unit_price=Decimal("100"))
+        invoice.refresh_from_db()
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        post_invoice_to_journal(invoice.pk, self.user)
+        payment = Payment.objects.create(invoice=invoice, payment_date=date(2026, 1, 8), amount=Decimal("40"))
+        entry = post_payment_to_journal(payment.pk, self.user)
+        self.assertEqual(entry.lines.get(account=self.ap).base_debit, Decimal("36.0000"))
+        self.assertEqual(entry.lines.get(account=self.cash).base_credit, Decimal("38.0000"))
+        self.assertEqual(entry.lines.get(account=loss).base_debit, Decimal("2.0000"))
+
     def test_payment_posts_balanced_cash_and_receivable_journal_once(self):
         invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, number=2, issue_date=date(2026,1,5))
         InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=1, unit_price=Decimal("100"))
