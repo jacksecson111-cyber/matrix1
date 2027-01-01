@@ -141,6 +141,76 @@ class InvoiceJournalPostingTests(TestCase):
         warehouse = Warehouse.objects.create(company=self.company, code="WH-1", name="Main warehouse")
         return inventory_account, cogs_account, item, warehouse
 
+    def test_sales_invoice_with_inclusive_tax_posts_net_revenue_and_tax_separately(self):
+        code = TaxCode.objects.create(
+            company=self.company, country_code="BE", code="VAT-IN-S",
+            name="Inclusive sales VAT", rate=Decimal("10"),
+            effective_from=date(2026, 1, 1), tax_inclusive=True,
+        )
+        invoice = Invoice.objects.create(
+            company=self.company, party=self.party, currency=self.eur,
+            kind=Invoice.Kind.SALES, issue_date=date(2026, 1, 5),
+        )
+        InvoiceLine.objects.create(
+            invoice=invoice, description="Inclusive service",
+            quantity=1, unit_price=Decimal("110"), tax_code=code,
+        )
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.grand_total, Decimal("110.0000"))
+        self.assertEqual(invoice.tax_total, Decimal("10.0000"))
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+
+        entry = post_invoice_to_journal(invoice.pk, self.user)
+
+        self.assertEqual(entry.lines.get(account=self.ar).base_debit, Decimal("110.0000"))
+        self.assertEqual(entry.lines.get(account=self.revenue).base_credit, Decimal("100.0000"))
+        self.assertEqual(entry.lines.get(account=self.output_tax).base_credit, Decimal("10.0000"))
+
+    def test_purchase_invoice_with_inclusive_tax_splits_recoverable_and_nonrecoverable_costs(self):
+        inventory_account, _cogs, item, warehouse = self._stock_setup()
+        supplier = Party.objects.create(
+            company=self.company, code="SUP-INCLUSIVE", name="Inclusive supplier",
+            kind=Party.Kind.SUPPLIER,
+        )
+        recoverable = TaxCode.objects.create(
+            company=self.company, country_code="BE", code="VAT-IN-R",
+            name="Recoverable inclusive VAT", rate=Decimal("10"),
+            effective_from=date(2026, 1, 1), tax_inclusive=True, recoverable=True,
+        )
+        nonrecoverable = TaxCode.objects.create(
+            company=self.company, country_code="BE", code="VAT-IN-NR",
+            name="Nonrecoverable inclusive VAT", rate=Decimal("10"),
+            effective_from=date(2026, 1, 1), tax_inclusive=True, recoverable=False,
+        )
+        invoice = Invoice.objects.create(
+            company=self.company, party=supplier, currency=self.eur,
+            kind=Invoice.Kind.PURCHASE, issue_date=date(2026, 1, 5),
+        )
+        InvoiceLine.objects.create(
+            invoice=invoice, description="Stock with recoverable inclusive VAT",
+            item=item, warehouse=warehouse, quantity=1,
+            unit_price=Decimal("110"), tax_code=recoverable,
+        )
+        InvoiceLine.objects.create(
+            invoice=invoice, description="Service with nonrecoverable inclusive VAT",
+            quantity=1, unit_price=Decimal("110"), tax_code=nonrecoverable,
+        )
+        invoice.refresh_from_db()
+        self.assertEqual(invoice.grand_total, Decimal("220.0000"))
+        self.assertEqual(invoice.tax_total, Decimal("20.0000"))
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+
+        entry = post_invoice_to_journal(invoice.pk, self.user)
+
+        balance = StockBalance.objects.get(company=self.company, item=item, warehouse=warehouse)
+        self.assertEqual(balance.inventory_value, Decimal("100.0000"))
+        self.assertEqual(entry.lines.get(account=inventory_account).base_debit, Decimal("100.0000"))
+        self.assertEqual(entry.lines.get(account=self.expense).base_debit, Decimal("110.0000"))
+        self.assertEqual(entry.lines.get(account=self.input_tax).base_debit, Decimal("20.0000"))
+        self.assertEqual(entry.lines.get(account=self.ap).base_credit, Decimal("220.0000"))
+
     def test_purchase_tax_recoverability_is_not_assumed_by_default(self):
         supplier = Party.objects.create(company=self.company, code="SUP-DEFAULT-TAX", name="Default tax supplier", kind=Party.Kind.SUPPLIER)
         invoice = Invoice.objects.create(company=self.company, party=supplier, currency=self.eur, kind=Invoice.Kind.PURCHASE, issue_date=date(2026, 1, 5))
