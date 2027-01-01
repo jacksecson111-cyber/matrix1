@@ -178,9 +178,9 @@ def attendance_monthly(request, company_id):
         "total_late_minutes": totals["total_late"] or 0,
         "total_overtime_minutes": totals["total_overtime"] or 0,
         "confirmed_count": confirmed_records.count(),
-        "present_count": records.filter(attendance_status=AttendanceRecord.AttendanceStatus.PRESENT).count(),
-        "absent_count": records.filter(attendance_status=AttendanceRecord.AttendanceStatus.ABSENT).count(),
-        "leave_count": records.filter(attendance_status=AttendanceRecord.AttendanceStatus.LEAVE).count(),
+        "present_count": confirmed_records.filter(attendance_status=AttendanceRecord.AttendanceStatus.PRESENT).count(),
+        "absent_count": confirmed_records.filter(attendance_status=AttendanceRecord.AttendanceStatus.ABSENT).count(),
+        "leave_count": confirmed_records.filter(attendance_status=AttendanceRecord.AttendanceStatus.LEAVE).count(),
         "months": [(1, "يناير"), (2, "فبراير"), (3, "مارس"), (4, "أبريل"), (5, "مايو"), (6, "يونيو"), (7, "يوليو"), (8, "أغسطس"), (9, "سبتمبر"), (10, "أكتوبر"), (11, "نوفمبر"), (12, "ديسمبر")],
     })
 

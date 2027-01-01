@@ -208,4 +208,5 @@ class MonthlyAttendanceSummaryTests(EmployeeAttendanceTests):
         self.assertEqual(response.context["confirmed_count"], 1)
         self.assertEqual(response.context["total_late_minutes"], 10)
         self.assertEqual(response.context["total_overtime_minutes"], 45)
+        self.assertEqual(response.context["present_count"], 1)
         self.assertContains(response, "تأخير 10 د")
