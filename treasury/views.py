@@ -13,6 +13,7 @@ from django.utils.dateparse import parse_date
 
 from core.models import Company, CompanyMembership, Branch
 from accounting.models import Account
+from audit.models import AuditLog
 from currencies.models import Currency, CompanyCurrency
 from parties.models import Party
 from .models import TreasuryAccount, CashTransaction, TreasuryTransfer, TreasuryAccountingProfile, BankStatement, BankStatementLine
@@ -48,13 +49,28 @@ def treasury_fx_settings(request, company_id):
         try:
             gain = get_object_or_404(gain_accounts, pk=request.POST.get("fx_gain_account"))
             loss = get_object_or_404(loss_accounts, pk=request.POST.get("fx_loss_account"))
+            reason = request.POST.get("reason", "").strip()
+            if not reason:
+                raise ValidationError("سبب تعديل إعدادات فروق الصرف مطلوب.")
+            before = {
+                "fx_gain_account": profile.fx_gain_account_id if profile else None,
+                "fx_loss_account": profile.fx_loss_account_id if profile else None,
+            }
             if profile is None:
                 profile = TreasuryAccountingProfile(company=company, fx_gain_account=gain, fx_loss_account=loss)
             else:
                 profile.fx_gain_account = gain
                 profile.fx_loss_account = loss
             profile.save()
-            messages.success(request, "تم حفظ حسابات فروق صرف الخزينة.")
+            AuditLog.objects.create(
+                company=company, user=request.user,
+                action=AuditLog.Action.UPDATE if before["fx_gain_account"] else AuditLog.Action.CREATE,
+                entity_type="TreasuryAccountingProfile", object_id=str(profile.pk),
+                object_label=f"إعدادات فروق الصرف — {company.name}",
+                changes={"before": before, "after": {"fx_gain_account": gain.pk, "fx_loss_account": loss.pk}},
+                reason=reason,
+            )
+            messages.success(request, "تم حفظ حسابات فروق صرف الخزينة وتسجيل التعديل في سجل التدقيق.")
             return redirect("treasury:home", company_id=company.pk)
         except (ValidationError, IntegrityError) as exc:
             messages.error(request, str(exc))
