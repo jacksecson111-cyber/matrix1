@@ -1,15 +1,17 @@
+from calendar import monthrange
 from datetime import date
 from io import BytesIO
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 
 from core.models import Company, CompanyMembership, Branch
+from audit.models import AuditLog
 from .models import Employee, AttendanceRecord
 from .services import confirm_attendance
 
@@ -66,7 +68,20 @@ def employee_create(request, company_id):
             )
             if not employee.hire_date:
                 raise ValidationError("أدخل تاريخ تعيين صحيحاً.")
-            employee.save()
+            with transaction.atomic():
+                employee.save()
+                AuditLog.objects.create(
+                    company=company, user=request.user, action=AuditLog.Action.CREATE,
+                    entity_type="Employee", object_id=str(employee.pk),
+                    object_label=f"{employee.employee_number} — {employee.full_name}",
+                    changes={
+                        "employee_number": employee.employee_number,
+                        "full_name": employee.full_name,
+                        "hire_date": employee.hire_date.isoformat(),
+                        "branch": employee.branch.name if employee.branch else None,
+                    },
+                    reason="إنشاء ملف موظف",
+                )
             messages.success(request, "تم حفظ ملف الموظف.")
             return redirect("employees:home", company_id=company.pk)
         except (ValidationError, IntegrityError, ValueError) as exc:
@@ -120,6 +135,35 @@ def attendance_confirm(request, company_id, record_id):
     except (ValidationError, AttendanceRecord.DoesNotExist) as exc:
         messages.error(request, str(exc))
     return redirect("employees:home", company_id=company.pk)
+
+
+@login_required
+def attendance_monthly(request, company_id):
+    company, membership = _scope(request, company_id)
+    raw_year = request.GET.get("year", "").strip()
+    raw_month = request.GET.get("month", "").strip()
+    try:
+        year = int(raw_year) if raw_year else date.today().year
+        month = int(raw_month) if raw_month else date.today().month
+        if not 1 <= month <= 12 or not 2000 <= year <= 2100:
+            raise ValueError
+    except ValueError:
+        return HttpResponse("الشهر أو السنة غير صالحين.", status=400)
+    last_day = monthrange(year, month)[1]
+    days = list(range(1, last_day + 1))
+    employees = Employee.objects.filter(company=company).order_by("employee_number")
+    records = AttendanceRecord.objects.filter(
+        company=company, work_date__year=year, work_date__month=month
+    ).select_related("employee")
+    lookup = {(row.employee_id, row.work_date.day): row for row in records}
+    rows = []
+    for employee in employees:
+        cells = [{"day": day, "record": lookup.get((employee.pk, day))} for day in days]
+        rows.append({"employee": employee, "cells": cells})
+    return render(request, "employees/attendance_monthly.html", {
+        "company": company, "year": year, "month": month, "days": days,
+        "rows": rows, "can_edit": _can_edit(request, membership),
+    })
 
 
 @login_required
