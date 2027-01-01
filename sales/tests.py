@@ -694,6 +694,21 @@ class InvoicePrintAccessTests(TestCase):
             note.content = "محاولة تغيير بعد الاعتماد"
             note.save()
 
+    def test_note_status_and_finalization_timestamp_must_match(self):
+        note = DraftNote(
+            company=self.company, author=self.user, title="Invalid final note",
+            status=DraftNote.Status.FINALIZED,
+        )
+        with self.assertRaises(ValidationError):
+            note.save()
+        from django.utils import timezone
+        draft_with_timestamp = DraftNote(
+            company=self.company, author=self.user, title="Invalid draft",
+            status=DraftNote.Status.DRAFT, finalized_at=timezone.now(),
+        )
+        with self.assertRaises(ValidationError):
+            draft_with_timestamp.save()
+
     def test_viewer_cannot_create_or_open_draft_notes(self):
         CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
         self.client.force_login(self.user)
