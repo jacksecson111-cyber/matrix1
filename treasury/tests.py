@@ -320,6 +320,56 @@ class TreasuryWorkflowTests(TestCase):
         with self.assertRaises(ValidationError):
             complete_reconciliation(statement.pk, self.owner)
 
+
+    def test_cross_currency_transfer_matches_source_and_destination_bank_statements(self):
+        from treasury.models import TreasuryTransfer, TreasuryAccountingProfile, BankStatement, BankStatementLine
+        from treasury.services import post_treasury_transfer
+        from treasury.reconciliation_services import match_statement_line
+        jpy = Currency.objects.create(code="JPY", name_ar="ين ياباني", name_en="Japanese Yen", decimal_places=0)
+        CompanyCurrency.objects.create(company=self.company, currency=jpy, is_enabled=True)
+        jpy_gl = Account.objects.create(company=self.company, code="1030", name="JPY Bank", account_type="asset")
+        gain = Account.objects.create(company=self.company, code="4902", name="FX Gain", account_type="revenue")
+        loss = Account.objects.create(company=self.company, code="5902", name="FX Loss", account_type="expense")
+        jpy_bank = TreasuryAccount.objects.create(
+            company=self.company, name="JPY Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=jpy_gl, currency=jpy, bank_name="JPY Bank",
+        )
+        ExchangeRate.objects.create(
+            company=self.company, from_currency=jpy, to_currency=self.eur,
+            rate=Decimal("0.9000000000"), effective_date=date(2026, 1, 1),
+        )
+        TreasuryAccountingProfile.objects.create(
+            company=self.company, fx_gain_account=gain, fx_loss_account=loss,
+        )
+        transfer = TreasuryTransfer.objects.create(
+            company=self.company, source_account=self.treasury, destination_account=jpy_bank,
+            transfer_date=date(2026, 1, 18), amount=Decimal("100"),
+            description="Cross-currency bank transfer", created_by=self.owner,
+        )
+        post_treasury_transfer(transfer.pk, self.owner)
+        source_statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="FX-SOURCE-2026", period_start=date(2026, 1, 1), period_end=date(2026, 1, 31),
+            opening_balance=Decimal("0"), closing_balance=Decimal("-100"), created_by=self.owner,
+        )
+        destination_statement = BankStatement.objects.create(
+            company=self.company, treasury_account=jpy_bank, currency=jpy,
+            reference="FX-DEST-2026", period_start=date(2026, 1, 1), period_end=date(2026, 1, 31),
+            opening_balance=Decimal("0"), closing_balance=Decimal("111"), created_by=self.owner,
+        )
+        source_line = BankStatementLine.objects.create(
+            statement=source_statement, line_date=date(2026, 1, 18), amount=Decimal("-100"),
+        )
+        destination_line = BankStatementLine.objects.create(
+            statement=destination_statement, line_date=date(2026, 1, 18), amount=Decimal("111"),
+        )
+        match_statement_line(source_line.pk, self.owner, transfer_id=transfer.pk)
+        match_statement_line(destination_line.pk, self.owner, transfer_id=transfer.pk)
+        source_line.refresh_from_db()
+        destination_line.refresh_from_db()
+        self.assertEqual(source_line.status, BankStatementLine.Status.MATCHED)
+        self.assertEqual(destination_line.status, BankStatementLine.Status.MATCHED)
+
     def test_internal_transfer_can_be_matched_on_both_bank_statements(self):
         from treasury.models import TreasuryTransfer, BankStatement, BankStatementLine
         from treasury.services import post_treasury_transfer
