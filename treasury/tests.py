@@ -99,13 +99,13 @@ class TreasuryWorkflowTests(TestCase):
     def test_cross_currency_transfer_uses_company_rates_and_posts_balanced_fx_entry(self):
         from treasury.models import TreasuryTransfer, TreasuryAccountingProfile
         from treasury.services import post_treasury_transfer
-        usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar", decimal_places=2)
+        usd = Currency.objects.create(code="JPY", name_ar="ين ياباني", name_en="Japanese Yen", decimal_places=0)
         CompanyCurrency.objects.create(company=self.company, currency=usd, is_enabled=True)
-        usd_gl = Account.objects.create(company=self.company, code="1015", name="USD Bank", account_type="asset")
+        usd_gl = Account.objects.create(company=self.company, code="1015", name="JPY Bank", account_type="asset")
         gain = Account.objects.create(company=self.company, code="4900", name="FX Gain", account_type="revenue")
         loss = Account.objects.create(company=self.company, code="5900", name="FX Loss", account_type="expense")
         usd_bank = TreasuryAccount.objects.create(
-            company=self.company, name="USD Bank", kind=TreasuryAccount.Kind.BANK,
+            company=self.company, name="JPY Bank", kind=TreasuryAccount.Kind.BANK,
             gl_account=usd_gl, currency=usd,
         )
         ExchangeRate.objects.create(
@@ -118,15 +118,15 @@ class TreasuryWorkflowTests(TestCase):
         transfer = TreasuryTransfer.objects.create(
             company=self.company, source_account=self.treasury, destination_account=usd_bank,
             transfer_date=date(2026, 1, 15), amount=Decimal("100"),
-            description="EUR to USD transfer", created_by=self.owner,
+            description="EUR to JPY transfer", created_by=self.owner,
         )
         entry = post_treasury_transfer(transfer.pk, self.owner)
         transfer.refresh_from_db()
-        self.assertEqual(transfer.destination_amount, Decimal("111.11"))
+        self.assertEqual(transfer.destination_amount, Decimal("111.0000"))
         self.assertEqual(transfer.source_exchange_rate, Decimal("1"))
         self.assertEqual(transfer.destination_exchange_rate, Decimal("0.9000000000"))
-        self.assertEqual(entry.lines.get(account=usd_gl).debit, Decimal("111.11"))
-        self.assertEqual(entry.lines.get(account=loss).debit, Decimal("0.0010"))
+        self.assertEqual(entry.lines.get(account=usd_gl).debit, Decimal("111.0000"))
+        self.assertEqual(entry.lines.get(account=loss).debit, Decimal("0.1000"))
         self.assertEqual(
             sum((line.base_debit for line in entry.lines.all()), Decimal("0")),
             sum((line.base_credit for line in entry.lines.all()), Decimal("0")),
