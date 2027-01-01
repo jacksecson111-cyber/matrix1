@@ -24,7 +24,7 @@ def post_invoice_to_journal(invoice_id, user):
     profile = InvoiceAccountingProfile.objects.select_related(
         "receivable_account", "payable_account", "sales_revenue_account",
         "purchase_expense_account", "output_tax_account", "input_tax_account",
-        "inventory_account", "cost_of_goods_sold_account",
+        "inventory_account", "cost_of_goods_sold_account", "fx_gain_account", "fx_loss_account",
     ).filter(company=invoice.company).first()
     if profile is None:
         raise ValidationError("لم تُضبط حسابات ترحيل الفواتير لهذه الشركة.")
@@ -237,20 +237,56 @@ def post_payment_to_journal(payment_id, user):
     entry.full_clean()
     entry.save()
 
+    from currencies.models import Currency
+    base_currency = Currency.objects.get(code=invoice.company.base_currency, is_active=True)
+    invoice_rate = invoice.exchange_rate
+    payment_rate = payment.exchange_rate
+    invoice_base = (payment.amount * invoice_rate).quantize(
+        Decimal("1").scaleb(-base_currency.decimal_places)
+    )
+    payment_base = (payment.amount * payment_rate).quantize(
+        Decimal("1").scaleb(-base_currency.decimal_places)
+    )
+    difference = payment_base - invoice_base
+
     if invoice.kind == Invoice.Kind.SALES:
         add_journal_line(entry.pk, cash_account_id,
                          debit=payment.amount, currency_id=invoice.currency_id,
-                         description="قبض من العميل")
+                         exchange_rate=payment_rate, use_rate_override=True,
+                         description="قبض من العميل بسعر تاريخ الدفعة")
         add_journal_line(entry.pk, profile.receivable_account_id,
                          credit=payment.amount, currency_id=invoice.currency_id,
-                         description="تخفيض ذمم العميل", party_id=invoice.party_id)
+                         exchange_rate=invoice_rate, use_rate_override=True,
+                         description="تخفيض ذمم العميل بسعر الفاتورة", party_id=invoice.party_id)
+        if difference > 0:
+            if not profile.fx_gain_account_id:
+                raise ValidationError("حدد حساب أرباح فروقات العملة قبل ترحيل هذه الدفعة.")
+            add_journal_line(entry.pk, profile.fx_gain_account_id, credit=difference,
+                             description="ربح محقق من فرق سعر الصرف")
+        elif difference < 0:
+            if not profile.fx_loss_account_id:
+                raise ValidationError("حدد حساب خسائر فروقات العملة قبل ترحيل هذه الدفعة.")
+            add_journal_line(entry.pk, profile.fx_loss_account_id, debit=abs(difference),
+                             description="خسارة محققة من فرق سعر الصرف")
     else:
         add_journal_line(entry.pk, profile.payable_account_id,
                          debit=payment.amount, currency_id=invoice.currency_id,
-                         description="تخفيض ذمم المورد", party_id=invoice.party_id)
+                         exchange_rate=invoice_rate, use_rate_override=True,
+                         description="تخفيض ذمم المورد بسعر الفاتورة", party_id=invoice.party_id)
         add_journal_line(entry.pk, cash_account_id,
                          credit=payment.amount, currency_id=invoice.currency_id,
-                         description="صرف للمورد")
+                         exchange_rate=payment_rate, use_rate_override=True,
+                         description="صرف للمورد بسعر تاريخ الدفعة")
+        if difference > 0:
+            if not profile.fx_loss_account_id:
+                raise ValidationError("حدد حساب خسائر فروقات العملة قبل ترحيل هذه الدفعة.")
+            add_journal_line(entry.pk, profile.fx_loss_account_id, debit=difference,
+                             description="خسارة محققة من فرق سعر الصرف")
+        elif difference < 0:
+            if not profile.fx_gain_account_id:
+                raise ValidationError("حدد حساب أرباح فروقات العملة قبل ترحيل هذه الدفعة.")
+            add_journal_line(entry.pk, profile.fx_gain_account_id, credit=abs(difference),
+                             description="ربح محقق من فرق سعر الصرف")
 
     posted = post_journal_entry(entry.pk, user)
     if treasury_account:
