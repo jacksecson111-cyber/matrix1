@@ -701,6 +701,106 @@ def sales_reports(request, company_id):
     })
 
 
+@login_required
+def sales_reports_export(request, company_id, file_type):
+    company, _can_edit = _scope(request, company_id)
+    if file_type not in {"excel", "word"}:
+        return HttpResponse("نوع التصدير غير مدعوم.", status=400)
+    try:
+        start_raw = request.GET.get("from", "").strip()
+        end_raw = request.GET.get("to", "").strip()
+        start_date = date.fromisoformat(start_raw) if start_raw else None
+        end_date = date.fromisoformat(end_raw) if end_raw else None
+        if start_date and end_date and end_date < start_date:
+            raise ValueError
+    except ValueError:
+        return HttpResponse("نطاق التاريخ غير صالح.", status=400)
+    kind = request.GET.get("kind", "")
+    invoices = Invoice.objects.filter(company=company).select_related("party", "currency")
+    payments = Payment.objects.filter(invoice__company=company).select_related("invoice__party", "invoice__currency")
+    if kind in (Invoice.Kind.SALES, Invoice.Kind.PURCHASE):
+        invoices = invoices.filter(kind=kind)
+        payments = payments.filter(invoice__kind=kind)
+    if start_date:
+        invoices = invoices.filter(issue_date__gte=start_date)
+        payments = payments.filter(payment_date__gte=start_date)
+    if end_date:
+        invoices = invoices.filter(issue_date__lte=end_date)
+        payments = payments.filter(payment_date__lte=end_date)
+    invoices = list(invoices.order_by("issue_date", "pk"))
+    payments = list(payments.order_by("payment_date", "pk"))
+    by_currency = {}
+    for invoice in invoices:
+        code = invoice.currency.code
+        row = by_currency.setdefault(code, {"currency": code, "count": 0, "sales": Decimal("0"), "purchases": Decimal("0"), "paid": Decimal("0"), "outstanding": Decimal("0")})
+        row["count"] += 1
+        if invoice.kind == Invoice.Kind.SALES:
+            row["sales"] += invoice.grand_total
+        else:
+            row["purchases"] += invoice.grand_total
+        row["paid"] += invoice.paid_total
+        row["outstanding"] += invoice.balance_due
+    summary = sorted(by_currency.values(), key=lambda row: row["currency"])
+    if file_type == "excel":
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "ملخص العملات"
+        sheet.sheet_view.rightToLeft = True
+        sheet.append(["العملة", "عدد الفواتير", "المبيعات", "المشتريات", "المدفوع", "المتبقي"])
+        for row in summary:
+            sheet.append([row["currency"], row["count"], row["sales"], row["purchases"], row["paid"], row["outstanding"]])
+        invoice_sheet = workbook.create_sheet("الفواتير")
+        invoice_sheet.sheet_view.rightToLeft = True
+        invoice_sheet.append(["رقم الفاتورة", "النوع", "الطرف", "التاريخ", "العملة", "الإجمالي", "المدفوع", "المتبقي"])
+        for invoice in invoices:
+            invoice_sheet.append([invoice.number or invoice.pk, invoice.get_kind_display(), invoice.party.name, invoice.issue_date.isoformat(), invoice.currency.code, invoice.grand_total, invoice.paid_total, invoice.balance_due])
+        payment_sheet = workbook.create_sheet("الدفعات")
+        payment_sheet.sheet_view.rightToLeft = True
+        payment_sheet.append(["التاريخ", "رقم الفاتورة", "الطرف", "المبلغ", "العملة", "المرجع"])
+        for payment in payments:
+            payment_sheet.append([payment.payment_date.isoformat(), payment.invoice.number or payment.invoice_id, payment.invoice.party.name, payment.amount, payment.invoice.currency.code, payment.reference])
+        output = BytesIO()
+        workbook.save(output)
+        response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        response["Content-Disposition"] = f'attachment; filename="FINORA-sales-reports-{company.pk}.xlsx"'
+        return response
+    document = Document()
+    document.add_heading("FINORA — تقارير المبيعات والمشتريات", 0)
+    document.add_paragraph(f"الشركة: {company.name}")
+    document.add_paragraph(f"الفترة: {start_raw or '—'} إلى {end_raw or '—'}")
+    document.add_heading("ملخص حسب العملة", level=1)
+    table = document.add_table(rows=1, cols=6)
+    for cell, label in zip(table.rows[0].cells, ["العملة", "عدد الفواتير", "المبيعات", "المشتريات", "المدفوع", "المتبقي"]):
+        cell.text = label
+    for row in summary:
+        cells = table.add_row().cells
+        for cell, value in zip(cells, [row["currency"], str(row["count"]), str(row["sales"]), str(row["purchases"]), str(row["paid"]), str(row["outstanding"])]):
+            cell.text = value
+    document.add_heading("الفواتير", level=1)
+    table = document.add_table(rows=1, cols=8)
+    for cell, label in zip(table.rows[0].cells, ["الرقم", "النوع", "الطرف", "التاريخ", "العملة", "الإجمالي", "المدفوع", "المتبقي"]):
+        cell.text = label
+    for invoice in invoices:
+        cells = table.add_row().cells
+        values = [str(invoice.number or invoice.pk), invoice.get_kind_display(), invoice.party.name, invoice.issue_date.isoformat(), invoice.currency.code, str(invoice.grand_total), str(invoice.paid_total), str(invoice.balance_due)]
+        for cell, value in zip(cells, values):
+            cell.text = value
+    document.add_heading("الدفعات", level=1)
+    table = document.add_table(rows=1, cols=6)
+    for cell, label in zip(table.rows[0].cells, ["التاريخ", "رقم الفاتورة", "الطرف", "المبلغ", "العملة", "المرجع"]):
+        cell.text = label
+    for payment in payments:
+        cells = table.add_row().cells
+        values = [payment.payment_date.isoformat(), str(payment.invoice.number or payment.invoice_id), payment.invoice.party.name, str(payment.amount), payment.invoice.currency.code, payment.reference]
+        for cell, value in zip(cells, values):
+            cell.text = value
+    output = BytesIO()
+    document.save(output)
+    response = HttpResponse(output.getvalue(), content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    response["Content-Disposition"] = f'attachment; filename="FINORA-sales-reports-{company.pk}.docx"'
+    return response
+
+
 def _party_statement_data(company, party, start_date=None, end_date=None):
     from accounting.models import JournalLine
     lines = JournalLine.objects.filter(

@@ -8,6 +8,7 @@ urlpatterns = [
     path("export/word/", views.invoice_export_word, name="invoice_export_word"),
     path("notes/", views.draft_notes, name="draft_notes"),
     path("reports/", views.sales_reports, name="sales_reports"),
+    path("reports/export/<str:file_type>/", views.sales_reports_export, name="sales_reports_export"),
     path("reports/aging/", views.receivables_payables_aging, name="receivables_payables_aging"),
     path("reports/aging/export/<str:file_type>/", views.receivables_payables_aging_export, name="receivables_payables_aging_export"),
     path("parties/<int:party_id>/statement/", views.party_statement, name="party_statement"),

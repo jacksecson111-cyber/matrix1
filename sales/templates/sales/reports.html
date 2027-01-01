@@ -1,7 +1,7 @@
 {% extends "dashboard/base.html" %}
 {% block title %}تقارير المبيعات والمشتريات · {{ company.name }}{% endblock %}
 {% block content %}
-<div class="page-head"><div><h1>تقارير المبيعات والمشتريات</h1><p class="muted">{{ company.name }} · الفواتير والدفعات حسب الفترة والعملة.</p></div><a class="btn secondary" href="{% url 'sales:invoice_list' company.id %}">العودة للفواتير</a></div>
+<div class="page-head"><div><h1>تقارير المبيعات والمشتريات</h1><p class="muted">{{ company.name }} · الفواتير والدفعات حسب الفترة والعملة.</p></div><div class="actions"><a class="btn secondary" href="{% url 'sales:sales_reports_export' company.id 'excel' %}?from={{ from_date }}&to={{ to_date }}&kind={{ kind }}">تصدير Excel</a><a class="btn secondary" href="{% url 'sales:sales_reports_export' company.id 'word' %}?from={{ from_date }}&to={{ to_date }}&kind={{ kind }}">تصدير Word</a><a class="btn secondary" href="{% url 'sales:invoice_list' company.id %}">العودة للفواتير</a></div></div>
 <div class="card">
 <h2>تصفية التقرير</h2>
 <form method="get"><div class="form-grid">

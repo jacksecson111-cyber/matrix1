@@ -731,6 +731,28 @@ class InvoicePrintAccessTests(TestCase):
         self.assertIn("خدمة محاسبية", [row[0] for row in rows if row])
 
 
+    def test_sales_reports_export_excel_and_word_are_company_scoped(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
+        foreign_party = Party.objects.create(company=self.other, code="P-REPORT-X", name="Foreign Export Party", kind=Party.Kind.CUSTOMER)
+        Invoice.objects.create(company=self.other, party=foreign_party, currency=self.eur, kind=Invoice.Kind.SALES, number=999, issue_date=date(2026, 12, 1))
+        self.client.force_login(self.user)
+        base = f"/companies/{self.company.pk}/sales/reports/export/"
+        excel = self.client.get(base + "excel/", {"from": "2026-12-01", "to": "2026-12-31"})
+        word = self.client.get(base + "word/", {"from": "2026-12-01", "to": "2026-12-31"})
+        bad = self.client.get(base + "excel/", {"from": "not-a-date"})
+        self.assertEqual(excel.status_code, 200)
+        self.assertEqual(word.status_code, 200)
+        self.assertEqual(bad.status_code, 400)
+        workbook = load_workbook(BytesIO(excel.content), read_only=True)
+        self.assertEqual(workbook.sheetnames, ["ملخص العملات", "الفواتير", "الدفعات"])
+        invoice_rows = list(workbook["الفواتير"].values)
+        self.assertIn("عميل الطباعة", [row[2] for row in invoice_rows[1:]])
+        self.assertNotIn("Foreign Export Party", [row[2] for row in invoice_rows[1:]])
+        document = Document(BytesIO(word.content))
+        body = " ".join(p.text for p in document.paragraphs) + " " + " ".join(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+        self.assertIn("عميل الطباعة", body)
+        self.assertNotIn("Foreign Export Party", body)
+
     def test_sales_reports_filter_dates_and_never_mix_company_records(self):
         CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.VIEWER)
         foreign_party = Party.objects.create(company=self.other, code="P-4", name="Foreign Report Party", kind=Party.Kind.CUSTOMER)
