@@ -792,6 +792,54 @@ class ReceivablesPayablesAgingTests(TestCase):
 
 
 
+
+class TaxCodeManagementViewTests(TestCase):
+    def setUp(self):
+        self.company = Company.objects.create(code="TAX-UI", name="Tax UI Co", country="BE", base_currency="EUR", timezone="Europe/Brussels")
+        self.other = Company.objects.create(code="TAX-OTHER", name="Other Co", country="SY", base_currency="SYP", timezone="Asia/Damascus")
+        self.owner = get_user_model().objects.create_user(username="tax-ui-owner", password="test-password")
+        CompanyMembership.objects.create(company=self.company, user=self.owner, role=CompanyMembership.OWNER)
+        self.url = f"/companies/{self.company.pk}/sales/tax-codes/"
+
+    def test_owner_can_create_company_scoped_tax_code_and_audit_it(self):
+        self.client.force_login(self.owner)
+        response = self.client.post(self.url, {
+            "action": "create", "code": "VAT-21", "name": "Standard VAT",
+            "rate": "21", "effective_from": "2026-01-01", "reason": "Official company tax setup",
+        })
+        self.assertEqual(response.status_code, 302)
+        code = TaxCode.objects.get(company=self.company, code="VAT-21")
+        self.assertEqual(code.country_code, "BE")
+        self.assertEqual(code.rate, Decimal("21"))
+        self.assertTrue(AuditLog.objects.filter(company=self.company, entity_type="TaxCode", object_id=str(code.pk)).exists())
+        self.assertFalse(TaxCode.objects.filter(company=self.other).exists())
+
+    def test_tax_code_list_is_company_scoped_and_viewer_cannot_create(self):
+        TaxCode.objects.create(company=self.company, country_code="BE", code="BE-1", name="Belgium", rate=6, effective_from=date(2026, 1, 1))
+        TaxCode.objects.create(company=self.other, country_code="SY", code="SY-1", name="Syria", rate=5, effective_from=date(2026, 1, 1))
+        viewer = get_user_model().objects.create_user(username="tax-ui-viewer", password="test-password")
+        CompanyMembership.objects.create(company=self.company, user=viewer, role=CompanyMembership.VIEWER)
+        self.client.force_login(viewer)
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "BE-1")
+        self.assertNotContains(response, "SY-1")
+        self.assertNotContains(response, "إضافة رمز ضريبي")
+        denied = self.client.post(self.url, {"action": "create"})
+        self.assertEqual(denied.status_code, 403)
+
+    def test_owner_can_deactivate_without_deleting_tax_code(self):
+        code = TaxCode.objects.create(company=self.company, country_code="BE", code="BE-OLD", name="Old rate", rate=6, effective_from=date(2025, 1, 1))
+        self.client.force_login(self.owner)
+        response = self.client.post(self.url, {
+            "action": "deactivate", "tax_code_id": code.pk, "reason": "Rate replaced",
+        })
+        self.assertEqual(response.status_code, 302)
+        code.refresh_from_db()
+        self.assertFalse(code.is_active)
+        self.assertTrue(TaxCode.objects.filter(pk=code.pk).exists())
+
+
 class CompanyTaxCodeTests(TestCase):
     def setUp(self):
         self.company = Company.objects.create(code="TAX-BE", name="Belgium Co", country="BE", base_currency="EUR", timezone="Europe/Brussels")
