@@ -6,7 +6,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q, Sum
+from django.db.models import F, Q, Sum
 from django.http import Http404, HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
@@ -92,14 +92,25 @@ def treasury_home(request, company_id):
             gl_account__journal_lines__entry__company=company,
             gl_account__journal_lines__entry__status="posted",
         )),
+        currency_debit=Sum("gl_account__journal_lines__debit", filter=Q(
+            gl_account__journal_lines__currency_id=F("currency_id"),
+            gl_account__journal_lines__entry__company=company,
+            gl_account__journal_lines__entry__status="posted",
+        )),
+        currency_credit=Sum("gl_account__journal_lines__credit", filter=Q(
+            gl_account__journal_lines__currency_id=F("currency_id"),
+            gl_account__journal_lines__entry__company=company,
+            gl_account__journal_lines__entry__status="posted",
+        )),
     )
     for treasury_account in accounts:
         treasury_account.base_balance = (treasury_account.ledger_debit or Decimal("0")) - (treasury_account.ledger_credit or Decimal("0"))
+        treasury_account.currency_balance = (treasury_account.currency_debit or Decimal("0")) - (treasury_account.currency_credit or Decimal("0"))
     transactions = CashTransaction.objects.filter(company=company).select_related(
         "treasury_account", "treasury_account__currency", "counterpart_account", "party", "created_by"
     )[:100]
     transfers = TreasuryTransfer.objects.filter(company=company).select_related(
-        "source_account", "source_account__currency", "destination_account", "journal_entry"
+        "source_account", "source_account__currency", "destination_account", "destination_account__currency", "journal_entry"
     )[:100]
     return render(request, "treasury/home.html", {
         "company": company, "accounts": accounts, "transactions": transactions,
