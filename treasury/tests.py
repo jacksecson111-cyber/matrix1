@@ -347,6 +347,11 @@ class TreasuryWorkflowTests(TestCase):
             description="Cross-currency bank transfer", created_by=self.owner,
         )
         post_treasury_transfer(transfer.pk, self.owner)
+        self.client.force_login(self.owner)
+        dashboard = self.client.get(reverse("treasury:home", args=[self.company.pk]))
+        account_balances = {row.name: (row.currency_balance, row.base_balance) for row in dashboard.context["accounts"]}
+        self.assertEqual(account_balances["JPY Bank"][0], Decimal("111.0000"))
+        self.assertEqual(account_balances["JPY Bank"][1], Decimal("99.9000"))
         source_statement = BankStatement.objects.create(
             company=self.company, treasury_account=self.treasury, currency=self.eur,
             reference="FX-SOURCE-2026", period_start=date(2026, 1, 1), period_end=date(2026, 1, 31),
