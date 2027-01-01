@@ -230,6 +230,8 @@ def invoice_accounting_settings(request, company_id):
         "cash_account": "asset",
         "inventory_account": "asset",
         "cost_of_goods_sold_account": "expense",
+        "fx_gain_account": "revenue",
+        "fx_loss_account": "expense",
     }
     accounts = {
         field: Account.objects.filter(
@@ -244,7 +246,7 @@ def invoice_accounting_settings(request, company_id):
             values = {}
             for field in expected:
                 raw = request.POST.get(field, "").strip()
-                if not raw and field in {"output_tax_account", "input_tax_account", "cash_account", "inventory_account", "cost_of_goods_sold_account"}:
+                if not raw and field in {"output_tax_account", "input_tax_account", "cash_account", "inventory_account", "cost_of_goods_sold_account", "fx_gain_account", "fx_loss_account"}:
                     values[field] = None
                     continue
                 account = accounts[field].filter(pk=raw).first()
@@ -293,11 +295,13 @@ def invoice_accounting_settings(request, company_id):
         "cash_account": "حساب الصندوق (مطلوب عند تفعيل ترحيل الدفعات)",
         "inventory_account": "حساب المخزون (مطلوب لفواتير الأصناف المخزنية)",
         "cost_of_goods_sold_account": "حساب تكلفة البضاعة المباعة (مطلوب لفواتير الأصناف المخزنية)",
+        "fx_gain_account": "حساب أرباح فروقات العملة (اختياري)",
+        "fx_loss_account": "حساب خسائر فروقات العملة (اختياري)",
     }
     account_fields = [
         {"name": field, "label": labels[field], "options": accounts[field],
          "selected_id": getattr(profile, f"{field}_id", None) if profile else None,
-         "required": field not in {"output_tax_account", "input_tax_account", "cash_account", "inventory_account", "cost_of_goods_sold_account"}}
+         "required": field not in {"output_tax_account", "input_tax_account", "cash_account", "inventory_account", "cost_of_goods_sold_account", "fx_gain_account", "fx_loss_account"}}
         for field in expected
     ]
     return render(request, "sales/accounting_settings.html", {
