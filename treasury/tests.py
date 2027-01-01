@@ -220,6 +220,29 @@ class TreasuryWorkflowTests(TestCase):
         self.assertEqual(balances["Main Cash"], Decimal("-40.0000"))
         self.assertEqual(balances["Main Bank"], Decimal("40.0000"))
 
+
+    def test_transfer_posting_rejects_disabled_company_currency_without_journal(self):
+        from treasury.models import TreasuryTransfer
+        from treasury.services import post_treasury_transfer
+        jpy = Currency.objects.create(code="JPY", name_ar="ين ياباني", name_en="Japanese Yen")
+        company_currency = CompanyCurrency.objects.create(company=self.company, currency=jpy, is_enabled=True)
+        jpy_gl = Account.objects.create(company=self.company, code="1031", name="JPY Cash", account_type="asset")
+        jpy_account = TreasuryAccount.objects.create(
+            company=self.company, name="JPY Cash", kind=TreasuryAccount.Kind.BANK,
+            gl_account=jpy_gl, currency=jpy,
+        )
+        transfer = TreasuryTransfer.objects.create(
+            company=self.company, source_account=self.treasury, destination_account=jpy_account,
+            transfer_date=date(2026, 1, 18), amount=Decimal("100"),
+            description="Disabled currency must not post", created_by=self.owner,
+        )
+        CompanyCurrency.objects.filter(pk=company_currency.pk).update(is_enabled=False)
+        with self.assertRaises(ValidationError):
+            post_treasury_transfer(transfer.pk, self.owner)
+        self.assertFalse(JournalEntry.objects.filter(reference=f"FINORA-TRANSFER-{transfer.pk}").exists())
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.status, TreasuryTransfer.Status.DRAFT)
+
     def test_cross_currency_transfer_can_be_saved_as_draft_without_posting(self):
         from treasury.models import TreasuryTransfer
         usd = Currency.objects.create(code="USD", name_ar="دولار", name_en="US Dollar")
