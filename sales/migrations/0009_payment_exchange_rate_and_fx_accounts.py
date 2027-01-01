@@ -23,4 +23,8 @@ class Migration(migrations.Migration):
             name="fx_loss_account",
             field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.PROTECT, related_name="invoice_profiles_fx_loss", to="accounting.account"),
         ),
+        migrations.AddConstraint(
+            model_name="payment",
+            constraint=models.CheckConstraint(condition=models.Q(("exchange_rate__gt", 0)), name="invoice_payment_exchange_rate_positive"),
+        ),
     ]
