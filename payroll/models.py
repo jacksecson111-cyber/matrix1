@@ -212,3 +212,37 @@ class PayrollPayment(models.Model):
     amount=models.DecimalField(max_digits=20,decimal_places=4)
     created_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT)
     created_at=models.DateTimeField(auto_now_add=True)
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.amount is None or self.amount <= 0:
+            errors["amount"] = "يجب أن تكون دفعة الراتب أكبر من صفر."
+        if self.line_id and self.treasury_account_id and self.cash_transaction_id:
+            line = self.line
+            movement = self.cash_transaction
+            if line.run.company_id != self.treasury_account.company_id or movement.company_id != line.run.company_id:
+                errors["line"] = "يجب أن تتبع حركة الصرف والموظف الشركة نفسها."
+            if movement.treasury_account_id != self.treasury_account_id:
+                errors["treasury_account"] = "حساب الخزينة لا يطابق حركة الصرف."
+            if movement.direction != CashTransaction.Direction.PAYMENT or movement.status != CashTransaction.Status.POSTED:
+                errors["cash_transaction"] = "يجب ربط الدفعة بحركة صرف مرحلة."
+            if movement.amount != self.amount:
+                errors["amount"] = "مبلغ الدفعة يجب أن يطابق حركة الخزينة."
+            if line.run.status != PayrollRun.Status.POSTED:
+                errors["line"] = "لا يمكن تسجيل دفعة قبل ترحيل مسيرة الرواتب."
+        if errors:
+            raise ValidationError(errors)
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        if self.pk and type(self).objects.select_for_update().filter(pk=self.pk).exists():
+            raise ValidationError("سجل دفعة الراتب غير قابل للتعديل.")
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        if type(self).objects.select_for_update().filter(pk=self.pk).exists():
+            raise ValidationError("سجل دفعة الراتب غير قابل للحذف.")
+        return super().delete(*args, **kwargs)

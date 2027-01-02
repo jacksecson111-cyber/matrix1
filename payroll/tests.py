@@ -6,7 +6,7 @@ from django.test import TestCase
 from django.urls import reverse
 from core.models import Company,CompanyMembership
 from employees.models import Employee
-from payroll.models import SalaryStructure,SalaryComponent,PayrollRun,PayrollProfile
+from payroll.models import SalaryStructure,SalaryComponent,PayrollRun,PayrollProfile,PayrollPayment
 from accounting.models import Account,FiscalYear,AccountingPeriod,JournalEntry
 from currencies.models import Currency,CompanyCurrency
 from treasury.models import TreasuryAccount,CashTransaction
@@ -138,6 +138,16 @@ class PayrollFoundationTests(TestCase):
         self.assertEqual(line.paid_amount,Decimal("1000.0000"))
         self.assertEqual(line.outstanding,Decimal("1550.0000"))
         self.assertEqual(line.payments.count(),1)
+        payment = line.payments.get()
+        stale_payment = PayrollPayment.objects.get(pk=payment.pk)
+        stale_payment.amount = Decimal("999.0000")
+        with self.assertRaises(ValidationError):
+            stale_payment.save()
+        with self.assertRaises(ValidationError):
+            stale_payment.delete()
+        payment.refresh_from_db()
+        self.assertEqual(payment.amount, Decimal("1000.0000"))
+        self.assertEqual(CashTransaction.objects.filter(pk=payment.cash_transaction_id, status=CashTransaction.Status.POSTED).count(), 1)
 
     def test_viewer_can_read_payroll_but_cannot_change_or_pay_it(self):
         viewer = get_user_model().objects.create_user(
