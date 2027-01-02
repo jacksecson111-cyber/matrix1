@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 from core.models import Company, Branch
 from accounting.models import Account, JournalEntry
@@ -111,14 +111,19 @@ class CashTransaction(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk and type(self).objects.filter(pk=self.pk, status=self.Status.POSTED).exists():
-            raise ValidationError("الحركة المرحلة غير قابلة للتعديل.")
+        if self.pk:
+            persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if persisted and persisted.status == self.Status.POSTED:
+                raise ValidationError("الحركة المرحلة غير قابلة للتعديل.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        if self.status == self.Status.POSTED:
+        persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
+        if persisted and persisted.status == self.Status.POSTED:
             raise ValidationError("لا يمكن حذف حركة خزينة مرحلة.")
         return super().delete(*args, **kwargs)
 
@@ -211,14 +216,19 @@ class TreasuryTransfer(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk and type(self).objects.filter(pk=self.pk, status=self.Status.POSTED).exists():
-            raise ValidationError("التحويل المرحّل غير قابل للتعديل.")
+        if self.pk:
+            persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if persisted and persisted.status == self.Status.POSTED:
+                raise ValidationError("التحويل المرحّل غير قابل للتعديل.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        if self.status == self.Status.POSTED:
+        persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
+        if persisted and persisted.status == self.Status.POSTED:
             raise ValidationError("لا يمكن حذف تحويل خزينة مرحّل.")
         return super().delete(*args, **kwargs)
 

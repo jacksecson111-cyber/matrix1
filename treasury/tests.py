@@ -84,6 +84,43 @@ class TreasuryWorkflowTests(TestCase):
         self.assertEqual(treasury_line.base_credit, Decimal("125.0000"))
         self.assertEqual(counterpart_line.base_debit, Decimal("125.0000"))
 
+    def test_stale_cash_transaction_instance_cannot_save_or_delete_after_posting(self):
+        movement = self.make_movement()
+        stale = CashTransaction.objects.get(pk=movement.pk)
+        post_cash_transaction(movement.pk, self.owner)
+        stale.description = "Stale edit after posting"
+        with self.assertRaises(ValidationError):
+            stale.save()
+        with self.assertRaises(ValidationError):
+            stale.delete()
+        movement.refresh_from_db()
+        self.assertEqual(movement.description, "Test cash movement")
+        self.assertEqual(movement.status, CashTransaction.Status.POSTED)
+
+    def test_stale_transfer_instance_cannot_save_or_delete_after_posting(self):
+        from treasury.models import TreasuryTransfer
+        from treasury.services import post_treasury_transfer
+        bank_gl = Account.objects.create(company=self.company, code="1012", name="Stale Guard Bank", account_type="asset")
+        bank = TreasuryAccount.objects.create(
+            company=self.company, name="Stale Guard Bank", kind=TreasuryAccount.Kind.BANK,
+            gl_account=bank_gl, currency=self.eur,
+        )
+        transfer = TreasuryTransfer.objects.create(
+            company=self.company, source_account=self.treasury, destination_account=bank,
+            transfer_date=date(2026, 1, 17), amount=Decimal("15"),
+            description="Stale transfer guard", created_by=self.owner,
+        )
+        stale = TreasuryTransfer.objects.get(pk=transfer.pk)
+        post_treasury_transfer(transfer.pk, self.owner)
+        stale.description = "Stale transfer edit"
+        with self.assertRaises(ValidationError):
+            stale.save()
+        with self.assertRaises(ValidationError):
+            stale.delete()
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.description, "Stale transfer guard")
+        self.assertEqual(transfer.status, TreasuryTransfer.Status.POSTED)
+
     def test_cross_company_account_is_rejected(self):
         foreign_account = Account.objects.create(
             company=self.other_company, code="1000", name="Foreign cash", account_type="asset",
