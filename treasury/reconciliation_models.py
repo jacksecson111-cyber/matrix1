@@ -154,12 +154,22 @@ class BankStatementLine(models.Model):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        # Always lock the parent statement before the line. Reconciliation
-        # completion takes the same lock, so it cannot race with line edits.
-        BankStatement.objects.select_for_update().get(pk=self.statement_id)
+        # Lock both old and new parent statements in stable ID order before
+        # locking the line. This also prevents moving a line out of a
+        # reconciled statement through a stale model instance.
+        old_statement_id = None
+        if self.pk:
+            old_statement_id = type(self).objects.filter(pk=self.pk).values_list("statement_id", flat=True).first()
+        statement_ids = sorted({value for value in (old_statement_id, self.statement_id) if value})
+        locked_statements = {
+            item.pk: item for item in BankStatement.objects.select_for_update()
+            .filter(pk__in=statement_ids).order_by("pk")
+        }
         if self.pk:
             type(self).objects.select_for_update().filter(pk=self.pk).first()
-        statement = BankStatement.objects.get(pk=self.statement_id)
+        if old_statement_id and locked_statements[old_statement_id].status != BankStatement.Status.DRAFT:
+            raise ValidationError("لا يمكن نقل سطر من كشف مطابقة مكتمل.")
+        statement = locked_statements[self.statement_id]
         if statement.status != BankStatement.Status.DRAFT:
             raise ValidationError("سطور كشف المطابقة المكتمل غير قابلة للتعديل.")
         self.statement = statement
