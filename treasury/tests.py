@@ -374,6 +374,35 @@ class TreasuryWorkflowTests(TestCase):
         self.assertNotEqual(line.description, "Late stale update")
         self.assertEqual(line.status, BankStatementLine.Status.MATCHED)
 
+    def test_stale_line_cannot_be_moved_out_of_reconciled_statement(self):
+        from treasury.models import BankStatement, BankStatementLine
+        from treasury.reconciliation_services import match_statement_line, complete_reconciliation
+        movement = self.make_movement()
+        post_cash_transaction(movement.pk, self.owner)
+        closed = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="CLOSED-LINE-SOURCE", period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 31), opening_balance=Decimal("0"),
+            closing_balance=Decimal("125"), created_by=self.owner,
+        )
+        line = BankStatementLine.objects.create(
+            statement=closed, line_date=date(2026, 1, 15), amount=Decimal("125"),
+        )
+        stale_line = BankStatementLine.objects.get(pk=line.pk)
+        match_statement_line(line.pk, self.owner, transaction_id=movement.pk)
+        complete_reconciliation(closed.pk, self.owner)
+        destination = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="OPEN-LINE-DEST", period_start=date(2026, 2, 1),
+            period_end=date(2026, 2, 28), opening_balance=Decimal("0"),
+            closing_balance=Decimal("0"), created_by=self.owner,
+        )
+        stale_line.statement = destination
+        with self.assertRaises(ValidationError):
+            stale_line.save()
+        line.refresh_from_db()
+        self.assertEqual(line.statement_id, closed.pk)
+
     def test_stale_statement_instance_cannot_delete_after_reconciliation(self):
         from treasury.models import BankStatement
         from treasury.reconciliation_services import complete_reconciliation
