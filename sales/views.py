@@ -222,8 +222,6 @@ def invoice_print(request, company_id, invoice_id):
 
 
 @login_required
-
-@login_required
 def tax_code_list(request, company_id):
     company, can_edit = _scope(request, company_id)
     if request.method == "POST":
