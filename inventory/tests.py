@@ -44,6 +44,15 @@ class InventoryWorkflowTests(TestCase):
         self.assertEqual(StockBalance.objects.get(company=self.company, warehouse=self.warehouse, item=self.item).quantity, Decimal("10"))
         self.assertEqual(post_stock_movement(movement_id=movement.pk, user=self.owner).pk, movement.pk)
 
+    def test_stock_movement_cannot_be_marked_posted_directly(self):
+        movement = self.make_movement()
+        movement.status = StockMovement.Status.POSTED
+        with self.assertRaises(ValidationError):
+            movement.save()
+        movement.refresh_from_db()
+        self.assertEqual(movement.status, StockMovement.Status.DRAFT)
+        self.assertFalse(StockBalance.objects.filter(company=self.company).exists())
+
     def test_posting_stock_movement_writes_one_immutable_audit_record(self):
         movement = self.make_movement()
         post_stock_movement(movement_id=movement.pk, user=self.owner)

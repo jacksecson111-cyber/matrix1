@@ -117,6 +117,7 @@ def post_stock_movement(*, movement_id, user):
     movement.valuation_unit_cost = valuation_unit_cost
     movement.valuation_total = valuation_total
     movement.status = StockMovement.Status.POSTED
+    movement._posting_authorized = True
     movement.posted_by = user
     movement.posted_at = timezone.now()
     movement.save(update_fields=[

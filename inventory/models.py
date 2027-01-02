@@ -169,10 +169,11 @@ class StockMovement(models.Model):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk:
-            current = type(self).objects.select_for_update().filter(pk=self.pk).first()
-            if current and current.status == self.Status.POSTED:
-                raise ValidationError("حركة المخزون المرحلة غير قابلة للتعديل.")
+        current = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+        if current and current.status == self.Status.POSTED:
+            raise ValidationError("حركة المخزون المرحلة غير قابلة للتعديل.")
+        if self.status == self.Status.POSTED and (not current or current.status != self.Status.POSTED) and not getattr(self, "_posting_authorized", False):
+            raise ValidationError("لا يمكن ترحيل حركة المخزون مباشرة؛ استخدم خدمة الترحيل.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
