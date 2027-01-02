@@ -56,12 +56,16 @@ class BankStatement(models.Model):
             raise ValidationError(errors)
 
     @transaction.atomic
-    @transaction.atomic
     def save(self, *args, **kwargs):
-        # Serialize overlapping-period checks for the same treasury account.
-        # Without the account lock, two concurrent statement creations could
-        # both pass the overlap query and create overlapping periods.
-        TreasuryAccount.objects.select_for_update().get(pk=self.treasury_account_id)
+        # Lock old and new treasury accounts in a stable order. This serializes
+        # overlapping-period checks for both creates and account reassignment.
+        old_account_id = None
+        if self.pk:
+            old_account_id = type(self).objects.filter(pk=self.pk).values_list(
+                "treasury_account_id", flat=True
+            ).first()
+        account_ids = sorted({value for value in (old_account_id, self.treasury_account_id) if value})
+        list(TreasuryAccount.objects.select_for_update().filter(pk__in=account_ids).order_by("pk"))
         if self.pk:
             persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
             if persisted and persisted.status == self.Status.RECONCILED:
@@ -71,6 +75,8 @@ class BankStatement(models.Model):
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
+        # Serialize deletion with creation/reassignment overlap checks.
+        TreasuryAccount.objects.select_for_update().get(pk=self.treasury_account_id)
         persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
         if persisted and persisted.status == self.Status.RECONCILED:
             raise ValidationError("لا يمكن حذف كشف مطابقة مكتمل.")
