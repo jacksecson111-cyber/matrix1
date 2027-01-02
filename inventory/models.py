@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 
 from core.models import Company, Branch
@@ -167,13 +167,19 @@ class StockMovement(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk and type(self).objects.filter(pk=self.pk, status=self.Status.POSTED).exists():
-            raise ValidationError("حركة المخزون المرحلة غير قابلة للتعديل.")
+        if self.pk:
+            current = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if current and current.status == self.Status.POSTED:
+                raise ValidationError("حركة المخزون المرحلة غير قابلة للتعديل.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        if self.pk and type(self).objects.filter(pk=self.pk, status=self.Status.POSTED).exists():
-            raise ValidationError("لا يمكن حذف حركة مخزون مرحلة.")
+        if self.pk:
+            current = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if current and current.status == self.Status.POSTED:
+                raise ValidationError("لا يمكن حذف حركة مخزون مرحلة.")
         return super().delete(*args, **kwargs)
