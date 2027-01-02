@@ -148,6 +148,10 @@ class PayrollFoundationTests(TestCase):
         payment.refresh_from_db()
         self.assertEqual(payment.amount, Decimal("1000.0000"))
         self.assertEqual(CashTransaction.objects.filter(pk=payment.cash_transaction_id, status=CashTransaction.Status.POSTED).count(), 1)
+        unrelated = Account.objects.create(company=self.company,code="2120",name="Other liability",account_type="liability")
+        invalid_movement = CashTransaction.objects.create(company=self.company,treasury_account=treasury,counterpart_account=unrelated,transaction_date=run.payment_date,direction=CashTransaction.Direction.PAYMENT,amount=Decimal("50.0000"),status=CashTransaction.Status.POSTED,created_by=self.owner)
+        with self.assertRaises(ValidationError):
+            PayrollPayment.objects.create(line=line,treasury_account=treasury,cash_transaction=invalid_movement,amount=Decimal("50.0000"),created_by=self.owner)
 
     def test_viewer_can_read_payroll_but_cannot_change_or_pay_it(self):
         viewer = get_user_model().objects.create_user(

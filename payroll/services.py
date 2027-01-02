@@ -81,15 +81,18 @@ def post_payroll_run(run_id, company, user):
 def pay_payroll_line(line_id, company, treasury_account, amount, user):
     from treasury.models import CashTransaction
     from treasury.services import post_cash_transaction
-    line=PayrollLine.objects.select_for_update().select_related("run","employee").get(pk=line_id,run__company=company)
-    if line.run.status != PayrollRun.Status.POSTED: raise ValidationError("لا يمكن صرف الرواتب قبل ترحيل المسيرة.")
+    run_ref=PayrollLine.objects.filter(pk=line_id,run__company=company).values("run_id").first()
+    if not run_ref: raise PayrollLine.DoesNotExist("سطر الراتب غير موجود.")
+    run=PayrollRun.objects.select_for_update().get(pk=run_ref["run_id"],company=company)
+    line=PayrollLine.objects.select_for_update().select_related("employee").get(pk=line_id,run=run)
+    if run.status != PayrollRun.Status.POSTED: raise ValidationError("لا يمكن صرف الرواتب قبل ترحيل المسيرة.")
     profile=PayrollProfile.objects.get(company=company)
     if treasury_account.company_id != company.pk or not treasury_account.is_active: raise ValidationError("حساب الخزينة غير متاح لهذه الشركة.")
     if treasury_account.currency.code != company.base_currency: raise ValidationError("صرف الرواتب في هذه المرحلة يتطلب حساب خزينة بالعملة الأساسية للشركة.")
     amount=Decimal(str(amount))
     outstanding=line.net-line.paid_amount
     if amount <= 0 or amount > outstanding: raise ValidationError("مبلغ الصرف يجب أن يكون موجباً ولا يتجاوز الرصيد المستحق.")
-    movement=CashTransaction(company=company,treasury_account=treasury_account,counterpart_account=profile.payable_account,transaction_date=line.run.payment_date,direction=CashTransaction.Direction.PAYMENT,amount=amount,reference=f"PAYROLL-{line.run_id}-{line.pk}",description=f"صرف راتب {line.employee_name_snapshot}",created_by=user)
+    movement=CashTransaction(company=company,treasury_account=treasury_account,counterpart_account=profile.payable_account,transaction_date=run.payment_date,direction=CashTransaction.Direction.PAYMENT,amount=amount,reference=f"PAYROLL-{run.pk}-{line.pk}",description=f"صرف راتب {line.employee_name_snapshot}",created_by=user)
     movement.save()
     post_cash_transaction(movement.pk,user)
     movement.refresh_from_db()

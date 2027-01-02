@@ -229,8 +229,16 @@ class PayrollPayment(models.Model):
                 errors["cash_transaction"] = "يجب ربط الدفعة بحركة صرف مرحلة."
             if movement.amount != self.amount:
                 errors["amount"] = "مبلغ الدفعة يجب أن يطابق حركة الخزينة."
+            profile = PayrollProfile.objects.filter(company=line.run.company).first()
+            if not profile or movement.counterpart_account_id != profile.payable_account_id:
+                errors["cash_transaction"] = "الحساب المقابل لحركة الصرف يجب أن يكون حساب الرواتب المستحقة."
+            if movement.transaction_date != line.run.payment_date:
+                errors["cash_transaction"] = "تاريخ حركة الصرف لا يطابق تاريخ صرف المسيرة."
             if line.run.status != PayrollRun.Status.POSTED:
                 errors["line"] = "لا يمكن تسجيل دفعة قبل ترحيل مسيرة الرواتب."
+            prior_paid = type(self).objects.filter(line_id=self.line_id).exclude(pk=self.pk).aggregate(total=models.Sum("amount"))["total"] or Decimal("0")
+            if prior_paid + self.amount != line.paid_amount:
+                errors["amount"] = "إجمالي دفعات السجل يجب أن يطابق إجمالي المدفوع في مسيرة الرواتب."
         if errors:
             raise ValidationError(errors)
 
@@ -238,6 +246,12 @@ class PayrollPayment(models.Model):
     def save(self, *args, **kwargs):
         if self.pk and type(self).objects.select_for_update().filter(pk=self.pk).exists():
             raise ValidationError("سجل دفعة الراتب غير قابل للتعديل.")
+        if self.line_id:
+            line_ref = PayrollLine.objects.filter(pk=self.line_id).values("run_id").first()
+            if not line_ref:
+                raise ValidationError({"line": "سطر الراتب غير موجود."})
+            run = PayrollRun.objects.select_for_update().get(pk=line_ref["run_id"])
+            PayrollLine.objects.select_for_update().get(pk=self.line_id)
         self.full_clean()
         return super().save(*args, **kwargs)
 
