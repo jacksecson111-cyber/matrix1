@@ -388,13 +388,21 @@ class DraftNote(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
         if self.pk:
-            previous = type(self).objects.filter(pk=self.pk).values_list("status", flat=True).first()
-            if previous == self.Status.FINALIZED:
+            previous = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if previous and previous.status == self.Status.FINALIZED:
                 raise ValidationError("الملاحظة النهائية غير قابلة للتعديل.")
         self.full_clean()
         return super().save(*args, **kwargs)
+
+    @transaction.atomic
+    def delete(self, *args, **kwargs):
+        previous = type(self).objects.select_for_update().filter(pk=self.pk).first()
+        if previous and previous.status == self.Status.FINALIZED:
+            raise ValidationError("لا يمكن حذف ملاحظة نهائية معتمدة.")
+        return super().delete(*args, **kwargs)
 
     def __str__(self):
         return self.title

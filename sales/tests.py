@@ -790,6 +790,28 @@ class InvoicePrintAccessTests(TestCase):
             note.content = "محاولة تغيير بعد الاعتماد"
             note.save()
 
+    def test_stale_note_instance_cannot_change_or_delete_after_finalization(self):
+        CompanyMembership.objects.create(company=self.company, user=self.user, role=CompanyMembership.OWNER)
+        note = DraftNote.objects.create(
+            company=self.company, author=self.user, title="ملاحظة تثبيت",
+            content="نسخة أصلية",
+        )
+        stale = DraftNote.objects.get(pk=note.pk)
+        self.client.force_login(self.user)
+        response = self.client.post(
+            f"/companies/{self.company.pk}/sales/notes/{note.pk}/",
+            {"action": "finalize"},
+        )
+        self.assertEqual(response.status_code, 302)
+        stale.content = "تغيير من نسخة قديمة"
+        with self.assertRaises(ValidationError):
+            stale.save()
+        with self.assertRaises(ValidationError):
+            stale.delete()
+        note.refresh_from_db()
+        self.assertEqual(note.status, DraftNote.Status.FINALIZED)
+        self.assertEqual(note.content, "نسخة أصلية")
+
     def test_note_status_and_finalization_timestamp_must_match(self):
         note = DraftNote(
             company=self.company, author=self.user, title="Invalid final note",
