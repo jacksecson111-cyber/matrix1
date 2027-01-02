@@ -312,7 +312,7 @@ def post_payment_to_journal(payment_id, user):
             if invoice.kind == Invoice.Kind.SALES
             else profile.payable_account_id
         )
-        movement = CashTransaction.objects.create(
+        movement = CashTransaction(
             company=invoice.company,
             treasury_account=treasury_account,
             counterpart_account_id=counterpart_account_id,
@@ -328,6 +328,10 @@ def post_payment_to_journal(payment_id, user):
             posted_by=user,
             posted_at=timezone.now(),
         )
+        # The invoice payment journal is already posted above; this linked
+        # treasury record is created through this trusted posting workflow.
+        movement._posting_authorized = True
+        movement.save()
         AuditLog.objects.create(
             company=invoice.company, user=user, action=AuditLog.Action.POST,
             entity_type="CashTransaction", object_id=str(movement.pk),

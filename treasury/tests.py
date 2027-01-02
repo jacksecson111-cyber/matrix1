@@ -10,7 +10,7 @@ from core.models import Company, CompanyMembership
 from accounting.models import Account, FiscalYear, AccountingPeriod, JournalEntry
 from currencies.models import Currency, CompanyCurrency, ExchangeRate
 from parties.models import Party
-from treasury.models import TreasuryAccount, CashTransaction
+from treasury.models import TreasuryAccount, CashTransaction, TreasuryTransfer
 from treasury.services import post_cash_transaction
 
 

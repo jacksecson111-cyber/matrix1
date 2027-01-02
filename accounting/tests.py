@@ -188,21 +188,25 @@ class AccountingIntegrityRegressionTests(TestCase):
         self.assertFalse(JournalLine.objects.filter(entry=entry).exists())
 
     def test_posted_journal_entry_cannot_be_deleted(self):
-        entry = JournalEntry.objects.create(
+        entry = JournalEntry(
             company=self.company_a, fiscal_year=self.year_a, period=self.period_a,
             entry_date=date(2026, 1, 10), description="Posted",
             status=JournalEntry.Status.POSTED, entry_number=1,
         )
+        entry._posting_authorized = True
+        entry.save()
         with self.assertRaises(ValidationError):
             entry.delete()
         self.assertTrue(JournalEntry.objects.filter(pk=entry.pk).exists())
 
     def test_posted_journal_entry_cannot_be_updated(self):
-        entry = JournalEntry.objects.create(
+        entry = JournalEntry(
             company=self.company_a, fiscal_year=self.year_a, period=self.period_a,
             entry_date=date(2026, 1, 10), description="Posted",
             status=JournalEntry.Status.POSTED, entry_number=1,
         )
+        entry._posting_authorized = True
+        entry.save()
         entry.description = "Tampered"
         with self.assertRaises(ValidationError):
             entry.save()
@@ -219,6 +223,7 @@ class AccountingIntegrityRegressionTests(TestCase):
         )
         entry.status = JournalEntry.Status.POSTED
         entry.entry_number = 1
+        entry._posting_authorized = True
         entry.save()
         line.description = "Tampered"
         with self.assertRaises(ValidationError):

@@ -150,7 +150,7 @@ class PayrollFoundationTests(TestCase):
         self.assertEqual(CashTransaction.objects.filter(pk=payment.cash_transaction_id, status=CashTransaction.Status.POSTED).count(), 1)
         unrelated = Account.objects.create(company=self.company,code="2120",name="Other liability",account_type="liability")
         from treasury.services import post_cash_transaction
-        invalid_movement = CashTransaction.objects.create(company=self.company,treasury_account=treasury,counterpart_account=unrelated,transaction_date=run.payment_date,direction=CashTransaction.Direction.PAYMENT,amount=Decimal("50.0000"),created_by=self.owner)
+        invalid_movement = CashTransaction.objects.create(company=self.company,treasury_account=treasury,counterpart_account=unrelated,transaction_date=run.payment_date,direction=CashTransaction.Direction.PAYMENT,amount=Decimal("50.0000"),description="Invalid counterpart regression fixture",created_by=self.owner)
         post_cash_transaction(invalid_movement.pk,self.owner)
         with self.assertRaises(ValidationError):
             PayrollPayment.objects.create(line=line,treasury_account=treasury,cash_transaction=invalid_movement,amount=Decimal("50.0000"),created_by=self.owner)
