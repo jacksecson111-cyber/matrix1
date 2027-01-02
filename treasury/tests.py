@@ -76,6 +76,14 @@ class TreasuryWorkflowTests(TestCase):
             movement.save()
         self.assertEqual(post_cash_transaction(movement.pk, self.owner).pk, entry.pk)
 
+    def test_cash_transaction_cannot_be_marked_posted_directly(self):
+        movement = self.make_movement()
+        movement.status = CashTransaction.Status.POSTED
+        with self.assertRaises(ValidationError):
+            movement.save()
+        movement.refresh_from_db()
+        self.assertEqual(movement.status, CashTransaction.Status.DRAFT)
+
     def test_payment_posts_opposite_journal_sides(self):
         movement = self.make_movement(CashTransaction.Direction.PAYMENT)
         entry = post_cash_transaction(movement.pk, self.owner)
@@ -120,6 +128,16 @@ class TreasuryWorkflowTests(TestCase):
         transfer.refresh_from_db()
         self.assertEqual(transfer.description, "Stale transfer guard")
         self.assertEqual(transfer.status, TreasuryTransfer.Status.POSTED)
+
+    def test_treasury_transfer_cannot_be_marked_posted_directly(self):
+        bank_gl = Account.objects.create(company=self.company, code="1013", name="Guard Bank", account_type="asset")
+        bank = TreasuryAccount.objects.create(company=self.company, name="Guard Bank", kind=TreasuryAccount.Kind.BANK, gl_account=bank_gl, currency=self.eur)
+        transfer = TreasuryTransfer.objects.create(company=self.company, source_account=self.treasury, destination_account=bank, transfer_date=date(2026,1,18), amount=Decimal("10"), description="Direct posting guard", created_by=self.owner)
+        transfer.status = TreasuryTransfer.Status.POSTED
+        with self.assertRaises(ValidationError):
+            transfer.save()
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.status, TreasuryTransfer.Status.DRAFT)
 
     def test_cross_company_account_is_rejected(self):
         foreign_account = Account.objects.create(

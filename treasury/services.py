@@ -40,6 +40,7 @@ def post_cash_transaction(transaction_id, user):
         if existing.status == JournalEntry.Status.POSTED:
             movement.journal_entry = existing
             movement.status = CashTransaction.Status.POSTED
+            movement._posting_authorized = True
             movement.posted_by = user
             movement.posted_at = timezone.now()
             movement.save(update_fields=["journal_entry", "status", "posted_by", "posted_at", "updated_at"])
@@ -70,6 +71,7 @@ def post_cash_transaction(transaction_id, user):
     posted = post_journal_entry(entry.pk, user)
     movement.journal_entry = posted
     movement.status = CashTransaction.Status.POSTED
+    movement._posting_authorized = True
     movement.posted_by = user
     movement.posted_at = timezone.now()
     movement.save(update_fields=["journal_entry", "status", "posted_by", "posted_at", "updated_at"])
@@ -156,6 +158,7 @@ def post_treasury_transfer(transfer_id, user):
         if existing.status == JournalEntry.Status.POSTED:
             transfer.journal_entry = existing
             transfer.status = TreasuryTransfer.Status.POSTED
+            transfer._posting_authorized = True
             transfer.posted_by = user
             transfer.posted_at = timezone.now()
             transfer.save(update_fields=["journal_entry", "status", "posted_by", "posted_at", "updated_at"])
@@ -203,6 +206,7 @@ def post_treasury_transfer(transfer_id, user):
     posted = post_journal_entry(entry.pk, user)
     transfer.journal_entry = posted
     transfer.status = TreasuryTransfer.Status.POSTED
+    transfer._posting_authorized = True
     transfer.posted_by = user
     transfer.posted_at = timezone.now()
     transfer.save(update_fields=["journal_entry", "status", "posted_by", "posted_at", "updated_at"])

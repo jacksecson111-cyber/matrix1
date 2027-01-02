@@ -113,10 +113,11 @@ class CashTransaction(models.Model):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk:
-            persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
-            if persisted and persisted.status == self.Status.POSTED:
-                raise ValidationError("الحركة المرحلة غير قابلة للتعديل.")
+        persisted = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+        if persisted and persisted.status == self.Status.POSTED:
+            raise ValidationError("الحركة المرحلة غير قابلة للتعديل.")
+        if self.status == self.Status.POSTED and (not persisted or persisted.status != self.Status.POSTED) and not getattr(self, "_posting_authorized", False):
+            raise ValidationError("لا يمكن ترحيل حركة الخزينة مباشرة؛ استخدم خدمة الترحيل.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
@@ -218,10 +219,11 @@ class TreasuryTransfer(models.Model):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk:
-            persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
-            if persisted and persisted.status == self.Status.POSTED:
-                raise ValidationError("التحويل المرحّل غير قابل للتعديل.")
+        persisted = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+        if persisted and persisted.status == self.Status.POSTED:
+            raise ValidationError("التحويل المرحّل غير قابل للتعديل.")
+        if self.status == self.Status.POSTED and (not persisted or persisted.status != self.Status.POSTED) and not getattr(self, "_posting_authorized", False):
+            raise ValidationError("لا يمكن ترحيل التحويل مباشرة؛ استخدم خدمة الترحيل.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
