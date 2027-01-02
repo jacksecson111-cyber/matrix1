@@ -181,6 +181,8 @@ def attendance_monthly(request, company_id):
         "present_count": confirmed_records.filter(attendance_status=AttendanceRecord.AttendanceStatus.PRESENT).count(),
         "absent_count": confirmed_records.filter(attendance_status=AttendanceRecord.AttendanceStatus.ABSENT).count(),
         "leave_count": confirmed_records.filter(attendance_status=AttendanceRecord.AttendanceStatus.LEAVE).count(),
+        "holiday_count": confirmed_records.filter(attendance_status=AttendanceRecord.AttendanceStatus.HOLIDAY).count(),
+        "mission_count": confirmed_records.filter(attendance_status=AttendanceRecord.AttendanceStatus.MISSION).count(),
         "months": [(1, "يناير"), (2, "فبراير"), (3, "مارس"), (4, "أبريل"), (5, "مايو"), (6, "يونيو"), (7, "يوليو"), (8, "أغسطس"), (9, "سبتمبر"), (10, "أكتوبر"), (11, "نوفمبر"), (12, "ديسمبر")],
     })
 

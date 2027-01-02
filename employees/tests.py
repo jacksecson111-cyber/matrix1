@@ -135,6 +135,29 @@ class EmployeeAttendanceTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["days"][-1], 31)
         self.assertEqual(response.context["rows"][0]["cells"][29]["record"].pk, record.pk)
+        second_employee = Employee.objects.create(
+            company=self.company, employee_number="EMP-002",
+            full_name="Second Employee", hire_date=date(2026, 1, 1),
+        )
+        AttendanceRecord.objects.create(
+            company=self.company, employee=second_employee, work_date=date(2026, 12, 29),
+            attendance_status=AttendanceRecord.AttendanceStatus.HOLIDAY, created_by=self.owner,
+        )
+        third_employee = Employee.objects.create(
+            company=self.company, employee_number="EMP-003",
+            full_name="Third Employee", hire_date=date(2026, 1, 1),
+        )
+        AttendanceRecord.objects.create(
+            company=self.company, employee=third_employee, work_date=date(2026, 12, 28),
+            attendance_status=AttendanceRecord.AttendanceStatus.MISSION, created_by=self.owner,
+        )
+        response = self.client.get(reverse("employees:attendance_monthly", args=[self.company.pk]), {
+            "year": "2026", "month": "12",
+        })
+        self.assertEqual(response.context["holiday_count"], 1)
+        self.assertEqual(response.context["mission_count"], 1)
+        self.assertContains(response, "عطلات")
+        self.assertContains(response, "مهام عمل")
         self.assertContains(response, "إجمالي التأخير")
         invalid = self.client.get(reverse("employees:attendance_monthly", args=[self.company.pk]), {"month": "13"})
         self.assertEqual(invalid.status_code, 400)
