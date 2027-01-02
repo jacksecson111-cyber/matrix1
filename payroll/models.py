@@ -140,8 +140,8 @@ class PayrollLine(models.Model):
                 protected = ("run_id", "employee_id", "employee_number_snapshot", "employee_name_snapshot", "base_salary", "allowances", "deductions", "gross", "net")
                 if any(getattr(old, field) != getattr(self, field) for field in protected):
                     raise ValidationError("تفاصيل المسيرة المعتمدة غير قابلة للتعديل.")
-                if old_run.status != PayrollRun.Status.POSTED or self.paid_amount < old.paid_amount:
-                    raise ValidationError("لا يمكن تعديل تفاصيل المسيرة إلا بزيادة المدفوع بعد الترحيل.")
+                if self.paid_amount != old.paid_amount:
+                    raise ValidationError("تحديث المدفوع يتم حصراً عبر عملية صرف الرواتب.")
         target_run = locked_runs.get(self.run_id)
         if target_run is None:
             raise ValidationError("مسيرة الرواتب المحددة غير موجودة.")
@@ -187,6 +187,8 @@ class PayrollLineItem(models.Model):
         locked_runs = {obj.pk: obj for obj in PayrollRun.objects.select_for_update().filter(pk__in=run_ids).order_by("pk")}
         list(PayrollLine.objects.select_for_update().filter(pk__in=line_ids).order_by("pk"))
         old = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+        if old and old.line_id != self.line_id:
+            raise ValidationError("لا يمكن نقل مكون راتب إلى سطر موظف آخر.")
         if old and locked_runs[dict(line_refs)[old.line_id]].status != PayrollRun.Status.DRAFT:
             raise ValidationError("مكونات مسيرة الرواتب المعتمدة غير قابلة للتعديل.")
         if self.line_id not in line_ids or locked_runs[dict(line_refs)[self.line_id]].status != PayrollRun.Status.DRAFT:

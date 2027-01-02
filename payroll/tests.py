@@ -79,6 +79,24 @@ class PayrollFoundationTests(TestCase):
         self.assertEqual(line.net,Decimal("2550.0000"))
         self.assertEqual(line.items.filter(kind="deduction").first().liability_account,liability)
 
+    def test_posted_payroll_paid_total_cannot_be_changed_outside_payment_service(self):
+        eur=Currency.objects.create(code="EUR",name_ar="اليورو",name_en="Euro")
+        CompanyCurrency.objects.create(company=self.company,currency=eur,is_enabled=True,is_default=True)
+        expense=Account.objects.create(company=self.company,code="6200",name="Payroll expense guarded",account_type="expense")
+        payable=Account.objects.create(company=self.company,code="2200",name="Salaries payable guarded",account_type="liability")
+        PayrollProfile.objects.create(company=self.company,expense_account=expense,payable_account=payable)
+        year=FiscalYear.objects.create(company=self.company,code="2027",name="FY 2027",start_date=date(2027,1,1),end_date=date(2027,12,31))
+        period=AccountingPeriod.objects.create(fiscal_year=year,period_number=2,name="February",start_date=date(2027,2,1),end_date=date(2027,2,28))
+        run=generate_payroll_run(self.company,2027,2,date(2027,2,28),self.owner)
+        approve_payroll_run(run.pk,self.company,self.owner)
+        post_payroll_run(run.pk,self.company,self.owner)
+        line=run.lines.get(employee=self.employee)
+        line.paid_amount=Decimal("1.0000")
+        with self.assertRaises(ValidationError):
+            line.save(update_fields=["paid_amount"])
+        line.refresh_from_db()
+        self.assertEqual(line.paid_amount,Decimal("0.0000"))
+
     def test_payroll_export_formats_are_available(self):
         self.client.force_login(self.owner)
         excel=self.client.get(reverse("payroll:export",args=[self.company.pk,"excel"]))

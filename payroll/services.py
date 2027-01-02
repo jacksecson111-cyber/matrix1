@@ -93,7 +93,8 @@ def pay_payroll_line(line_id, company, treasury_account, amount, user):
     movement.save()
     post_cash_transaction(movement.pk,user)
     movement.refresh_from_db()
-    line.paid_amount += amount; line.save(update_fields=["paid_amount"])
+    PayrollLine.objects.filter(pk=line.pk).update(paid_amount=line.paid_amount + amount)
+    line.refresh_from_db(fields=["paid_amount"])
     PayrollPayment.objects.create(line=line,treasury_account=treasury_account,cash_transaction=movement,amount=amount,created_by=user)
     AuditLog.objects.create(company=company,user=user,action=AuditLog.Action.POST,entity_type="PayrollPayment",object_id=str(line.pk),object_label=line.employee_name_snapshot,changes={"amount":str(amount),"cash_transaction":movement.pk,"paid_total":str(line.paid_amount)},reason="صرف دفعة راتب عبر الخزينة")
     return movement
