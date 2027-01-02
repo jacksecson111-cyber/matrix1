@@ -54,6 +54,20 @@ class InvoiceIsolationTests(TestCase):
         with self.assertRaises(ValidationError):
             InvoiceLine.objects.create(invoice=invoice, description="Late edit", quantity=1, unit_price=Decimal("5"))
 
+    def test_stale_invoice_line_instance_cannot_change_after_invoice_is_issued(self):
+        invoice = self.make_invoice()
+        line = self.make_line(invoice=invoice)
+        stale_line = InvoiceLine.objects.select_related("invoice").get(pk=line.pk)
+        invoice.status = Invoice.Status.ISSUED
+        invoice.save()
+        stale_line.description = "تعديل متأخر"
+        with self.assertRaises(ValidationError):
+            stale_line.save()
+        with self.assertRaises(ValidationError):
+            stale_line.delete()
+        line.refresh_from_db()
+        self.assertNotEqual(line.description, "تعديل متأخر")
+
     def test_line_totals_and_partial_payments(self):
         invoice = Invoice.objects.create(company=self.company, party=self.party, currency=self.eur, kind=Invoice.Kind.SALES, issue_date=date(2026,1,1))
         line = InvoiceLine.objects.create(invoice=invoice, description="Service", quantity=Decimal("2"), unit_price=Decimal("50"), discount_amount=Decimal("10"), tax_rate=Decimal("10"))

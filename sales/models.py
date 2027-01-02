@@ -59,10 +59,11 @@ class Invoice(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
         if self.pk:
-            previous = type(self).objects.filter(pk=self.pk).values_list("status", flat=True).first()
-            if previous in (self.Status.ISSUED, self.Status.VOID):
+            current = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if current and current.status in (self.Status.ISSUED, self.Status.VOID):
                 raise ValidationError("الفاتورة المعتمدة أو الملغاة غير قابلة للتعديل.")
         self.full_clean()
         super().save(*args, **kwargs)
@@ -160,9 +161,13 @@ class InvoiceLine(models.Model):
         if self.tax_rate > 100:
             raise ValidationError({"tax_rate": "نسبة الضريبة لا يمكن أن تتجاوز 100%."})
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.invoice_id and Invoice.objects.filter(pk=self.invoice_id).exclude(status=Invoice.Status.DRAFT).exists():
-            raise ValidationError("لا يمكن إضافة أو تعديل تفاصيل فاتورة غير مسودة.")
+        if self.invoice_id:
+            locked_invoice = Invoice.objects.select_for_update().get(pk=self.invoice_id)
+            if locked_invoice.status != Invoice.Status.DRAFT:
+                raise ValidationError("لا يمكن إضافة أو تعديل تفاصيل فاتورة غير مسودة.")
+            self.invoice = locked_invoice
         self.full_clean()
         quantity = Decimal(str(self.quantity))
         unit_price = Decimal(str(self.unit_price))
@@ -179,13 +184,13 @@ class InvoiceLine(models.Model):
         super().save(*args, **kwargs)
         self.invoice.recalculate_totals()
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        invoice = self.invoice
+        invoice = Invoice.objects.select_for_update().get(pk=self.invoice_id)
         if invoice.status != Invoice.Status.DRAFT:
             raise ValidationError("لا يمكن حذف تفاصيل فاتورة غير مسودة.")
-        with transaction.atomic():
-            result = super().delete(*args, **kwargs)
-            invoice.recalculate_totals()
+        result = super().delete(*args, **kwargs)
+        invoice.recalculate_totals()
         return result
 
 
