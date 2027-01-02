@@ -42,6 +42,14 @@ class JournalEngineTests(TestCase):
         self.assertEqual(posted.entry_number, 1)
         self.assertEqual(AuditLog.objects.filter(company=self.company, action=AuditLog.Action.POST).count(), 1)
 
+    def test_journal_cannot_be_marked_posted_outside_posting_service(self):
+        entry = JournalEntry.objects.create(company=self.company, fiscal_year=self.year, period=self.period, entry_date=date(2026, 1, 15), description="Direct posting guard")
+        entry.status = JournalEntry.Status.POSTED
+        with self.assertRaises(ValidationError):
+            entry.save()
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, JournalEntry.Status.DRAFT)
+
     def test_unbalanced_journal_is_not_posted(self):
         add_journal_line(self.entry.pk, self.cash.pk, debit="100", currency_id=self.eur.pk)
         add_journal_line(self.entry.pk, self.sales.pk, credit="90", currency_id=self.eur.pk)

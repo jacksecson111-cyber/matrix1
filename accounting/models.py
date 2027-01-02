@@ -160,10 +160,11 @@ class JournalEntry(models.Model):
 
     def save(self, *args, **kwargs):
         with transaction.atomic():
-            if self.pk:
-                previous = type(self).objects.select_for_update().filter(pk=self.pk).values_list("status", flat=True).first()
-                if previous == self.Status.POSTED:
-                    raise ValidationError("القيد المرحّل غير قابل للتعديل.")
+            previous = type(self).objects.select_for_update().filter(pk=self.pk).values_list("status", flat=True).first() if self.pk else None
+            if previous == self.Status.POSTED:
+                raise ValidationError("القيد المرحّل غير قابل للتعديل.")
+            if self.status == self.Status.POSTED and previous != self.Status.POSTED and not getattr(self, "_posting_authorized", False):
+                raise ValidationError("لا يمكن ترحيل القيد مباشرة؛ استخدم خدمة الترحيل المحاسبي.")
             if self.period_id and self.fiscal_year_id:
                 period = AccountingPeriod.objects.select_for_update().filter(pk=self.period_id).first()
                 year = FiscalYear.objects.select_for_update().filter(pk=self.fiscal_year_id).first()

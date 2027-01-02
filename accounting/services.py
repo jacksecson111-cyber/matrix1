@@ -115,6 +115,7 @@ def post_journal_entry(entry_id, user):
     number = JournalEntry.objects.filter(company=entry.company, fiscal_year=entry.fiscal_year, entry_number__isnull=False).aggregate(v=Max("entry_number"))["v"] or 0
     entry.entry_number = number + 1
     entry.status = JournalEntry.Status.POSTED
+    entry._posting_authorized = True
     entry.posted_at = timezone.now()
     entry.posted_by = user
     entry.save(update_fields=["entry_number", "status", "posted_at", "posted_by", "updated_at"])
