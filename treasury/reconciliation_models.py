@@ -56,7 +56,12 @@ class BankStatement(models.Model):
             raise ValidationError(errors)
 
     @transaction.atomic
+    @transaction.atomic
     def save(self, *args, **kwargs):
+        # Serialize overlapping-period checks for the same treasury account.
+        # Without the account lock, two concurrent statement creations could
+        # both pass the overlap query and create overlapping periods.
+        TreasuryAccount.objects.select_for_update().get(pk=self.treasury_account_id)
         if self.pk:
             persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
             if persisted and persisted.status == self.Status.RECONCILED:
