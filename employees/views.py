@@ -192,6 +192,18 @@ def export(request, company_id, file_type):
     company, membership = _scope(request, company_id)
     employees = Employee.objects.filter(company=company).select_related("branch").order_by("employee_number")
     attendance = AttendanceRecord.objects.filter(company=company).select_related("employee").order_by("-work_date", "employee__employee_number")
+    raw_year = request.GET.get("year", "").strip()
+    raw_month = request.GET.get("month", "").strip()
+    if raw_year or raw_month:
+        try:
+            if not raw_year or not raw_month:
+                raise ValueError
+            export_year, export_month = int(raw_year), int(raw_month)
+            if not 2000 <= export_year <= 2100 or not 1 <= export_month <= 12:
+                raise ValueError
+        except ValueError:
+            return HttpResponse("الشهر أو السنة غير صالحين.", status=400)
+        attendance = attendance.filter(work_date__year=export_year, work_date__month=export_month)
     if file_type == "excel":
         from openpyxl import Workbook
         workbook = Workbook()

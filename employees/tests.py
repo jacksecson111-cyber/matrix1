@@ -164,6 +164,35 @@ class EmployeeAttendanceTests(TestCase):
         invalid = self.client.get(reverse("employees:attendance_monthly", args=[self.company.pk]), {"month": "13"})
         self.assertEqual(invalid.status_code, 400)
 
+    def test_monthly_exports_filter_attendance_by_selected_month(self):
+        december = self.make_attendance(work_date=date(2026, 12, 30))
+        november = self.make_attendance(work_date=date(2026, 11, 30))
+        self.client.force_login(self.owner)
+        for file_type in ("excel", "word"):
+            response = self.client.get(
+                reverse("employees:export", args=[self.company.pk, file_type]),
+                {"year": "2026", "month": "12"},
+            )
+            self.assertEqual(response.status_code, 200)
+            if file_type == "excel":
+                from openpyxl import load_workbook
+                workbook = load_workbook(BytesIO(response.content), read_only=True)
+                values = list(workbook["الحضور"].iter_rows(values_only=True))
+                self.assertEqual(len(values), 2)
+                self.assertEqual(values[1][0], "2026-12-30")
+                workbook.close()
+            else:
+                from docx import Document
+                document = Document(BytesIO(response.content))
+                attendance_table = document.tables[1]
+                self.assertEqual(len(attendance_table.rows), 2)
+                self.assertIn("2026-12-30", attendance_table.rows[1].cells[0].text)
+        invalid = self.client.get(
+            reverse("employees:export", args=[self.company.pk, "excel"]),
+            {"year": "2026", "month": "13"},
+        )
+        self.assertEqual(invalid.status_code, 400)
+
     def test_owner_can_save_attendance_as_draft_then_confirm(self):
         self.client.force_login(self.owner)
         response = self.client.post(reverse("employees:attendance_create", args=[self.company.pk]), {
