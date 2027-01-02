@@ -611,6 +611,27 @@ class TreasuryWorkflowTests(TestCase):
         self.assertEqual(differences["closing_balance_difference"], Decimal("0"))
         self.assertEqual(differences["ignored_statement_lines"], 1)
 
+    def test_ignored_statement_line_can_be_restored_and_audited(self):
+        from audit.models import AuditLog
+        from treasury.models import BankStatement, BankStatementLine
+        from treasury.reconciliation_services import restore_ignored_statement_line
+        statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="RESTORE-IGNORED-2026", period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 31), opening_balance=Decimal("0"),
+            closing_balance=Decimal("25"), created_by=self.owner,
+        )
+        line = BankStatementLine.objects.create(
+            statement=statement, line_date=date(2026, 1, 15), amount=Decimal("25"),
+            status=BankStatementLine.Status.IGNORED, ignore_reason="رسوم بنكية",
+        )
+        restored = restore_ignored_statement_line(line.pk, self.owner)
+        self.assertEqual(restored.status, BankStatementLine.Status.UNMATCHED)
+        self.assertEqual(restored.ignore_reason, "")
+        audit = AuditLog.objects.get(entity_type="BankStatementLine", object_id=str(line.pk))
+        self.assertEqual(audit.changes["previous_ignore_reason"], "رسوم بنكية")
+        self.assertEqual(audit.changes["status"], "unmatched")
+
     def test_invalid_csv_import_rolls_back_statement_and_preceding_lines(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from treasury.models import BankStatement

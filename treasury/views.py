@@ -463,6 +463,24 @@ def statement_ignore(request, company_id, statement_id, line_id):
 
 
 @login_required
+def statement_restore_ignored(request, company_id, statement_id, line_id):
+    company, membership = _scope(request, company_id)
+    if not _can_edit(request, membership):
+        return HttpResponseForbidden("صلاحية إعادة السطر للمطابقة غير متاحة.")
+    if request.method != "POST":
+        return HttpResponse("طريقة الطلب غير مدعومة.", status=405)
+    statement = get_object_or_404(BankStatement, pk=statement_id, company=company)
+    line = get_object_or_404(BankStatementLine, pk=line_id, statement=statement)
+    try:
+        from .reconciliation_services import restore_ignored_statement_line
+        restore_ignored_statement_line(line.pk, request.user)
+        messages.success(request, "أعيد السطر إلى قائمة المطابقة؛ يمكنك الآن ربطه بحركة خزينة.")
+    except (ValidationError, IntegrityError) as exc:
+        messages.error(request, str(exc))
+    return redirect("treasury:statement_detail", company_id=company.pk, statement_id=statement.pk)
+
+
+@login_required
 def statement_complete(request, company_id, statement_id):
     company, membership = _scope(request, company_id)
     if not _can_edit(request, membership):

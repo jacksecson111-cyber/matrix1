@@ -16,5 +16,6 @@ urlpatterns = [
     path("statements/<int:statement_id>/export/<str:file_type>/", views.statement_export, name="statement_export"),
     path("statements/<int:statement_id>/lines/<int:line_id>/match/", views.statement_match, name="statement_match"),
     path("statements/<int:statement_id>/lines/<int:line_id>/ignore/", views.statement_ignore, name="statement_ignore"),
+    path("statements/<int:statement_id>/lines/<int:line_id>/restore/", views.statement_restore_ignored, name="statement_restore_ignored"),
     path("statements/<int:statement_id>/complete/", views.statement_complete, name="statement_complete"),
 ]

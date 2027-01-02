@@ -72,6 +72,32 @@ def ignore_statement_line(line_id, user, reason):
     return line
 
 
+
+@transaction.atomic
+def restore_ignored_statement_line(line_id, user):
+    statement_id = BankStatementLine.objects.values_list("statement_id", flat=True).get(pk=line_id)
+    statement = BankStatement.objects.select_for_update().get(pk=statement_id)
+    line = BankStatementLine.objects.select_for_update().get(pk=line_id)
+    if statement.status != BankStatement.Status.DRAFT:
+        raise ValidationError("كشف المطابقة مغلق.")
+    if line.status != BankStatementLine.Status.IGNORED:
+        raise ValidationError("هذا السطر ليس مستبعداً.")
+    previous_reason = line.ignore_reason
+    line.status = BankStatementLine.Status.UNMATCHED
+    line.ignore_reason = ""
+    line.matched_by = None
+    line.matched_at = None
+    line.save()
+    AuditLog.objects.create(
+        company=statement.company, user=user, action=AuditLog.Action.UPDATE,
+        entity_type="BankStatementLine", object_id=str(line.pk),
+        object_label=line.description or line.external_reference or str(line.pk),
+        changes={"status": "unmatched", "previous_ignore_reason": previous_reason},
+        reason="إعادة سطر مستبعد إلى قائمة المطابقة",
+    )
+    return line
+
+
 def reconciliation_differences(statement):
     account = statement.treasury_account
     posted_cash = CashTransaction.objects.filter(
