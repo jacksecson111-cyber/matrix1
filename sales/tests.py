@@ -55,8 +55,13 @@ class InvoiceIsolationTests(TestCase):
             InvoiceLine.objects.create(invoice=invoice, description="Late edit", quantity=1, unit_price=Decimal("5"))
 
     def test_stale_invoice_line_instance_cannot_change_after_invoice_is_issued(self):
-        invoice = self.make_invoice()
-        line = self.make_line(invoice=invoice)
+        invoice = Invoice.objects.create(
+            company=self.company, party=self.party, currency=self.eur,
+            kind=Invoice.Kind.SALES, issue_date=date(2026, 1, 1),
+        )
+        line = InvoiceLine.objects.create(
+            invoice=invoice, description="Service", quantity=1, unit_price=Decimal("10"),
+        )
         stale_line = InvoiceLine.objects.select_related("invoice").get(pk=line.pk)
         invoice.status = Invoice.Status.ISSUED
         invoice.save()
