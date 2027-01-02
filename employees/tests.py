@@ -139,18 +139,20 @@ class EmployeeAttendanceTests(TestCase):
             company=self.company, employee_number="EMP-002",
             full_name="Second Employee", hire_date=date(2026, 1, 1),
         )
-        AttendanceRecord.objects.create(
+        holiday_record = AttendanceRecord.objects.create(
             company=self.company, employee=second_employee, work_date=date(2026, 12, 29),
             attendance_status=AttendanceRecord.AttendanceStatus.HOLIDAY, created_by=self.owner,
         )
+        confirm_attendance(record_id=holiday_record.pk, company=self.company, user=self.owner)
         third_employee = Employee.objects.create(
             company=self.company, employee_number="EMP-003",
             full_name="Third Employee", hire_date=date(2026, 1, 1),
         )
-        AttendanceRecord.objects.create(
+        mission_record = AttendanceRecord.objects.create(
             company=self.company, employee=third_employee, work_date=date(2026, 12, 28),
             attendance_status=AttendanceRecord.AttendanceStatus.MISSION, created_by=self.owner,
         )
+        confirm_attendance(record_id=mission_record.pk, company=self.company, user=self.owner)
         response = self.client.get(reverse("employees:attendance_monthly", args=[self.company.pk]), {
             "year": "2026", "month": "12",
         })
