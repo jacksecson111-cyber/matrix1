@@ -13,10 +13,13 @@ from .models import CashTransaction, TreasuryTransfer, BankStatement, BankStatem
 def match_statement_line(line_id, user, *, transaction_id=None, transfer_id=None):
     if bool(transaction_id) == bool(transfer_id):
         raise ValidationError("اختر حركة خزينة واحدة أو تحويلاً داخلياً واحداً للمطابقة.")
-    line = BankStatementLine.objects.select_for_update().select_related(
-        "statement__treasury_account", "statement__company"
-    ).get(pk=line_id)
-    if line.statement.status != BankStatement.Status.DRAFT:
+    statement_id = BankStatementLine.objects.values_list("statement_id", flat=True).get(pk=line_id)
+    statement = BankStatement.objects.select_for_update().select_related(
+        "treasury_account", "company"
+    ).get(pk=statement_id)
+    line = BankStatementLine.objects.select_for_update().get(pk=line_id)
+    line.statement = statement
+    if statement.status != BankStatement.Status.DRAFT:
         raise ValidationError("كشف المطابقة مغلق.")
     if line.status != BankStatementLine.Status.UNMATCHED:
         raise ValidationError("سطر الكشف تمت معالجته مسبقاً.")
@@ -45,8 +48,11 @@ def match_statement_line(line_id, user, *, transaction_id=None, transfer_id=None
 
 @transaction.atomic
 def ignore_statement_line(line_id, user, reason):
-    line = BankStatementLine.objects.select_for_update().select_related("statement").get(pk=line_id)
-    if line.statement.status != BankStatement.Status.DRAFT:
+    statement_id = BankStatementLine.objects.values_list("statement_id", flat=True).get(pk=line_id)
+    statement = BankStatement.objects.select_for_update().get(pk=statement_id)
+    line = BankStatementLine.objects.select_for_update().get(pk=line_id)
+    line.statement = statement
+    if statement.status != BankStatement.Status.DRAFT:
         raise ValidationError("كشف المطابقة مغلق.")
     if line.status != BankStatementLine.Status.UNMATCHED:
         raise ValidationError("سطر الكشف تمت معالجته مسبقاً.")

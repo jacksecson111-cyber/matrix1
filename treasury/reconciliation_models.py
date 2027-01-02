@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q
 
 from core.models import Company
@@ -55,14 +55,19 @@ class BankStatement(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk and type(self).objects.filter(pk=self.pk, status=self.Status.RECONCILED).exists():
-            raise ValidationError("كشف المطابقة المكتمل غير قابل للتعديل.")
+        if self.pk:
+            persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if persisted and persisted.status == self.Status.RECONCILED:
+                raise ValidationError("كشف المطابقة المكتمل غير قابل للتعديل.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        if type(self).objects.filter(pk=self.pk, status=self.Status.RECONCILED).exists():
+        persisted = type(self).objects.select_for_update().filter(pk=self.pk).first()
+        if persisted and persisted.status == self.Status.RECONCILED:
             raise ValidationError("لا يمكن حذف كشف مطابقة مكتمل.")
         return super().delete(*args, **kwargs)
 
@@ -147,15 +152,25 @@ class BankStatementLine(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
+        # Always lock the parent statement before the line. Reconciliation
+        # completion takes the same lock, so it cannot race with line edits.
+        BankStatement.objects.select_for_update().get(pk=self.statement_id)
         if self.pk:
-            previous = type(self).objects.select_related("statement").filter(pk=self.pk).first()
-            if previous and previous.statement.status == BankStatement.Status.RECONCILED:
-                raise ValidationError("سطور كشف المطابقة المكتمل غير قابلة للتعديل.")
+            type(self).objects.select_for_update().filter(pk=self.pk).first()
+        statement = BankStatement.objects.get(pk=self.statement_id)
+        if statement.status != BankStatement.Status.DRAFT:
+            raise ValidationError("سطور كشف المطابقة المكتمل غير قابلة للتعديل.")
+        self.statement = statement
         self.full_clean()
         return super().save(*args, **kwargs)
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        if BankStatement.objects.filter(pk=self.statement_id, status=BankStatement.Status.RECONCILED).exists():
+        statement = BankStatement.objects.select_for_update().get(pk=self.statement_id)
+        if statement.status != BankStatement.Status.DRAFT:
             raise ValidationError("لا يمكن حذف سطر من كشف مطابقة مكتمل.")
+        if self.pk:
+            type(self).objects.select_for_update().filter(pk=self.pk).first()
         return super().delete(*args, **kwargs)

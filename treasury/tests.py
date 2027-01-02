@@ -348,6 +348,49 @@ class TreasuryWorkflowTests(TestCase):
             completed.reference = "CHANGED"
             completed.save()
 
+    def test_stale_statement_line_cannot_be_changed_or_deleted_after_reconciliation(self):
+        from treasury.models import BankStatement, BankStatementLine
+        from treasury.reconciliation_services import match_statement_line, complete_reconciliation
+        movement = self.make_movement()
+        post_cash_transaction(movement.pk, self.owner)
+        statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="STALE-LINE-LOCK", period_start=date(2026, 1, 1),
+            period_end=date(2026, 1, 31), opening_balance=Decimal("0"),
+            closing_balance=Decimal("125"), created_by=self.owner,
+        )
+        line = BankStatementLine.objects.create(
+            statement=statement, line_date=date(2026, 1, 15), amount=Decimal("125"),
+        )
+        stale_line = BankStatementLine.objects.get(pk=line.pk)
+        match_statement_line(line.pk, self.owner, transaction_id=movement.pk)
+        complete_reconciliation(statement.pk, self.owner)
+        stale_line.description = "Late stale update"
+        with self.assertRaises(ValidationError):
+            stale_line.save()
+        with self.assertRaises(ValidationError):
+            stale_line.delete()
+        line.refresh_from_db()
+        self.assertNotEqual(line.description, "Late stale update")
+        self.assertEqual(line.status, BankStatementLine.Status.MATCHED)
+
+    def test_stale_statement_instance_cannot_delete_after_reconciliation(self):
+        from treasury.models import BankStatement
+        from treasury.reconciliation_services import complete_reconciliation
+        statement = BankStatement.objects.create(
+            company=self.company, treasury_account=self.treasury, currency=self.eur,
+            reference="STALE-STATEMENT-LOCK", period_start=date(2026, 2, 1),
+            period_end=date(2026, 2, 28), opening_balance=Decimal("0"),
+            closing_balance=Decimal("0"), created_by=self.owner,
+        )
+        stale = BankStatement.objects.get(pk=statement.pk)
+        complete_reconciliation(statement.pk, self.owner)
+        stale.reference = "STALE-RENAMED"
+        with self.assertRaises(ValidationError):
+            stale.save()
+        with self.assertRaises(ValidationError):
+            stale.delete()
+
     def test_reconciliation_blocks_ledger_opening_and_closing_mismatches(self):
         from treasury.models import BankStatement
         from treasury.reconciliation_services import complete_reconciliation, reconciliation_differences
