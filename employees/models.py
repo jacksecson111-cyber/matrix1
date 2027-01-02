@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F, Q
 
 from core.models import Company, Branch
@@ -137,14 +137,18 @@ class AttendanceRecord(models.Model):
         if self.record_status == self.RecordStatus.DRAFT and (self.confirmed_at or self.confirmed_by_id):
             raise ValidationError("سجل المسودة لا يمكن أن يحتوي على بيانات اعتماد.")
 
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk and type(self).objects.filter(pk=self.pk, record_status=self.RecordStatus.CONFIRMED).exists():
+        old = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+        if old and old.record_status == self.RecordStatus.CONFIRMED:
             raise ValidationError("سجل الحضور المعتمد غير قابل للتعديل.")
         self.full_clean()
         return super().save(*args, **kwargs)
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        if self.pk and type(self).objects.filter(pk=self.pk, record_status=self.RecordStatus.CONFIRMED).exists():
+        old = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+        if old and old.record_status == self.RecordStatus.CONFIRMED:
             raise ValidationError("لا يمكن حذف سجل حضور معتمد.")
         return super().delete(*args, **kwargs)
 

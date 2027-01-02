@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Q, F
 from core.models import Company
 from employees.models import Employee
@@ -85,9 +85,10 @@ class PayrollRun(models.Model):
         if not 1 <= self.month <= 12: errors["month"] = "الشهر يجب أن يكون بين 1 و12."
         if self.year < 2000 or self.year > 2200: errors["year"] = "السنة خارج النطاق المسموح."
         if errors: raise ValidationError(errors)
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk:
-            old = type(self).objects.get(pk=self.pk)
+        old = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+        if old:
             if old.status == self.Status.POSTED:
                 raise ValidationError("مسيرة الرواتب المرحلة غير قابلة للتعديل.")
             if old.status == self.Status.APPROVED:
@@ -96,8 +97,11 @@ class PayrollRun(models.Model):
                     raise ValidationError("المسيرة المعتمدة مجمدة؛ يسمح فقط بترحيلها.")
         self.full_clean()
         return super().save(*args, **kwargs)
+
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        if self.status != self.Status.DRAFT or self.journal_entry_id:
+        old = type(self).objects.select_for_update().filter(pk=self.pk).first()
+        if old and (old.status != self.Status.DRAFT or old.journal_entry_id):
             raise ValidationError("لا يمكن حذف مسيرة معتمدة أو مرحلة.")
         return super().delete(*args, **kwargs)
 
@@ -124,19 +128,34 @@ class PayrollLine(models.Model):
         if self.gross != self.base_salary + self.allowances:
             errors["gross"] = "الإجمالي يجب أن يساوي الأساسي مضافاً إليه البدلات."
         if errors: raise ValidationError(errors)
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.pk:
-            old = type(self).objects.select_related("run").get(pk=self.pk)
-            if old.run.status != PayrollRun.Status.DRAFT:
+        old_run_id = type(self).objects.filter(pk=self.pk).values_list("run_id", flat=True).first() if self.pk else None
+        run_ids = sorted({value for value in (old_run_id, self.run_id) if value})
+        locked_runs = {obj.pk: obj for obj in PayrollRun.objects.select_for_update().filter(pk__in=run_ids).order_by("pk")}
+        old = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+        if old:
+            old_run = locked_runs.get(old.run_id)
+            if old_run.status != PayrollRun.Status.DRAFT:
                 protected = ("run_id", "employee_id", "employee_number_snapshot", "employee_name_snapshot", "base_salary", "allowances", "deductions", "gross", "net")
                 if any(getattr(old, field) != getattr(self, field) for field in protected):
                     raise ValidationError("تفاصيل المسيرة المعتمدة غير قابلة للتعديل.")
-                if old.run.status != PayrollRun.Status.POSTED or self.paid_amount < old.paid_amount:
+                if old_run.status != PayrollRun.Status.POSTED or self.paid_amount < old.paid_amount:
                     raise ValidationError("لا يمكن تعديل تفاصيل المسيرة إلا بزيادة المدفوع بعد الترحيل.")
+        target_run = locked_runs.get(self.run_id)
+        if target_run is None:
+            raise ValidationError("مسيرة الرواتب المحددة غير موجودة.")
+        if target_run.status != PayrollRun.Status.DRAFT and (old is None or old.run_id != self.run_id):
+            raise ValidationError("لا يمكن إضافة أو نقل سطر إلى مسيرة معتمدة.")
+        self.run = target_run
         self.full_clean()
         return super().save(*args, **kwargs)
+
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        if self.run.status != PayrollRun.Status.DRAFT:
+        run = PayrollRun.objects.select_for_update().get(pk=self.run_id)
+        old = type(self).objects.select_for_update().filter(pk=self.pk).first()
+        if old and run.status != PayrollRun.Status.DRAFT:
             raise ValidationError("لا يمكن حذف سطر من مسيرة معتمدة.")
         return super().delete(*args, **kwargs)
     class Meta:
@@ -159,13 +178,28 @@ class PayrollLineItem(models.Model):
                 raise ValidationError({"liability_account":"الاستقطاع يحتاج حساب خصوم صالحاً تابعاً للشركة."})
         if self.line_id and self.amount <= 0:
             raise ValidationError({"amount":"يجب أن يكون مبلغ المكون موجباً."})
+    @transaction.atomic
     def save(self, *args, **kwargs):
-        if self.line_id and self.line.run.status != PayrollRun.Status.DRAFT:
+        old_line_id = type(self).objects.filter(pk=self.pk).values_list("line_id", flat=True).first() if self.pk else None
+        line_ids = sorted({value for value in (old_line_id, self.line_id) if value})
+        line_refs = list(PayrollLine.objects.filter(pk__in=line_ids).values_list("pk", "run_id"))
+        run_ids = sorted({run_id for _, run_id in line_refs})
+        locked_runs = {obj.pk: obj for obj in PayrollRun.objects.select_for_update().filter(pk__in=run_ids).order_by("pk")}
+        list(PayrollLine.objects.select_for_update().filter(pk__in=line_ids).order_by("pk"))
+        old = type(self).objects.select_for_update().filter(pk=self.pk).first() if self.pk else None
+        if old and locked_runs[dict(line_refs)[old.line_id]].status != PayrollRun.Status.DRAFT:
+            raise ValidationError("مكونات مسيرة الرواتب المعتمدة غير قابلة للتعديل.")
+        if self.line_id not in line_ids or locked_runs[dict(line_refs)[self.line_id]].status != PayrollRun.Status.DRAFT:
             raise ValidationError("مكونات مسيرة الرواتب المعتمدة غير قابلة للتعديل.")
         self.full_clean()
         return super().save(*args, **kwargs)
+
+    @transaction.atomic
     def delete(self, *args, **kwargs):
-        if self.line.run.status != PayrollRun.Status.DRAFT:
+        line = PayrollLine.objects.select_for_update().get(pk=self.line_id)
+        run = PayrollRun.objects.select_for_update().get(pk=line.run_id)
+        old = type(self).objects.select_for_update().filter(pk=self.pk).first()
+        if old and run.status != PayrollRun.Status.DRAFT:
             raise ValidationError("لا يمكن حذف مكون من مسيرة معتمدة.")
         return super().delete(*args, **kwargs)
 

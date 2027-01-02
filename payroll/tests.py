@@ -44,6 +44,27 @@ class PayrollFoundationTests(TestCase):
         with self.assertRaises(ValidationError):
             approved.save()
 
+    def test_stale_payroll_run_and_line_cannot_be_changed_or_deleted_after_approval(self):
+        run = generate_payroll_run(self.company, 2027, 2, date(2027, 2, 28), self.owner)
+        stale_run = PayrollRun.objects.get(pk=run.pk)
+        line = run.lines.get(employee=self.employee)
+        stale_line = type(line).objects.get(pk=line.pk)
+        approve_payroll_run(run.pk, self.company, self.owner)
+        stale_run.payment_date = date(2027, 2, 27)
+        with self.assertRaises(ValidationError):
+            stale_run.save()
+        with self.assertRaises(ValidationError):
+            stale_run.delete()
+        stale_line.employee_name_snapshot = "Altered stale name"
+        with self.assertRaises(ValidationError):
+            stale_line.save()
+        with self.assertRaises(ValidationError):
+            stale_line.delete()
+        run.refresh_from_db()
+        line.refresh_from_db()
+        self.assertEqual(run.status, PayrollRun.Status.APPROVED)
+        self.assertNotEqual(line.employee_name_snapshot, "Altered stale name")
+
     def test_salary_structure_rejects_non_positive_salary(self):
         with self.assertRaises(ValidationError):
             SalaryStructure.objects.create(employee=self.employee,base_salary="0",effective_from=date(2027,1,1))

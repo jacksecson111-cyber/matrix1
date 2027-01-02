@@ -99,6 +99,19 @@ class EmployeeAttendanceTests(TestCase):
         with self.assertRaises(ValidationError):
             record.delete()
 
+    def test_stale_attendance_instance_cannot_change_or_delete_after_confirmation(self):
+        record = self.make_attendance()
+        stale = AttendanceRecord.objects.get(pk=record.pk)
+        confirm_attendance(record_id=record.pk, company=self.company, user=self.owner)
+        stale.notes = "تعديل من نسخة قديمة"
+        with self.assertRaises(ValidationError):
+            stale.save()
+        with self.assertRaises(ValidationError):
+            stale.delete()
+        record.refresh_from_db()
+        self.assertEqual(record.record_status, AttendanceRecord.RecordStatus.CONFIRMED)
+        self.assertNotEqual(record.notes, "تعديل من نسخة قديمة")
+
     def test_outsider_cannot_open_company_employee_workspace(self):
         self.client.force_login(self.outsider)
         response = self.client.get(reverse("employees:home", args=[self.company.pk]))
