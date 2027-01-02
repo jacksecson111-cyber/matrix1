@@ -182,10 +182,16 @@ def post_payment_to_journal(payment_id, user):
     """Post one immutable invoice payment as a balanced cash/bank journal."""
     from .models import Payment
 
+    # Lock the invoice first, matching Payment.save()'s lock order. This
+    # serializes settlement attempts for every payment belonging to one invoice.
+    invoice_id = Payment.objects.only("invoice_id").get(pk=payment_id).invoice_id
+    invoice = Invoice.objects.select_for_update().select_related(
+        "company", "currency", "party"
+    ).get(pk=invoice_id)
     payment = Payment.objects.select_for_update().select_related(
-        "invoice__company", "invoice__currency", "invoice__party"
-    ).get(pk=payment_id)
-    invoice = payment.invoice
+        "treasury_account__currency", "treasury_account__gl_account"
+    ).get(pk=payment_id, invoice_id=invoice.pk)
+    payment.invoice = invoice
     if invoice.status != Invoice.Status.ISSUED:
         raise ValidationError("لا يمكن ترحيل دفعة لفاتورة غير معتمدة.")
     invoice_reference = f"FINORA-INVOICE-{invoice.pk}"
